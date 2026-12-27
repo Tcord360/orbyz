@@ -132,6 +132,17 @@ struct SettingsView: View {
                         .onChange(of: settings.voiceMode) { if settings.voiceMode { voice.requestAccess() } }
                     Text("The orb starts listening as soon as you open it, answers aloud, and has no text field. Your speech is turned into text on this Mac.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if settings.voiceMode {
+                        Toggle("Always listening", isOn: $settings.alwaysListen)
+                        Text("The orb stays open and keeps listening until you close it, except while it talks. Anything it hears nearby is treated as a request and sent to your model.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if Voice.languages.count > 1 {
+                        Picker("I speak", selection: $settings.speechLanguage) {
+                            Text("Same as this Mac").tag("")
+                            ForEach(Voice.languages, id: \.self) { Text(Locale.current.localizedString(forIdentifier: $0) ?? $0).tag($0) }
+                        }
+                    }
                 }
 
                 Section("Control") {

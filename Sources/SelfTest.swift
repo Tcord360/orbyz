@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ScreenCaptureKit
 import SwiftUI
 
@@ -104,6 +105,40 @@ enum SelfTest {
         exit(0)
     }
 
+    /// demo voice <always|once> <language> <seconds> <recording> <recording for a running task or -> <result file>
+    /// Plays recordings to the real orb instead of opening the microphone. No model: every request ends in "add a key", which is spoken silently.
+    static func talk(_ d: AppDelegate, _ argv: [String]) async {
+        let a = Array(argv.drop { $0 != "voice" }.dropFirst()), t = Date()
+        var out = ""
+        func note(_ s: String) { out += String(format: "%5.1f  ", Date().timeIntervalSince(t)) + s + "\n" }
+        func watch(_ seconds: Double) async {
+            var seen = d.agent.log.count, ear = d.voice.listening, phase = d.agent.phase
+            let end = Date().addingTimeInterval(seconds)
+            while Date() < end {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                for l in d.agent.log.dropFirst(seen) where l.kind == .user { note("heard: \(l.text)") }
+                seen = d.agent.log.count
+                if d.voice.listening != ear { ear.toggle(); note(ear ? "listening" : "not listening") }
+                if d.agent.phase != phase { phase = d.agent.phase; note("phase \(phase)") }
+            }
+        }
+        d.settings.voiceMode = true; d.settings.alwaysListen = a[0] == "always"; d.settings.speechLanguage = a[1]
+        d.voice.testAudio = try? AVAudioFile(forReading: URL(fileURLWithPath: a[3]))
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        d.openOrb()
+        await watch(Double(a[2])!)
+        note("open \(d.state.open), corner \(d.state.corner), error \(d.voice.error ?? "none")")
+        if a[4] != "-" {
+            d.voice.stop(); d.voice.hush()
+            d.voice.testAudio = try? AVAudioFile(forReading: URL(fileURLWithPath: a[4]))
+            note("task starts"); d.agent.pretend(.acting, "Working…", controlling: true); d.controlStarted()
+            await watch(14)
+        }
+        UserDefaults.standard.removePersistentDomain(forName: "local.deskhand.app.test")
+        try? out.write(toFile: a[5], atomically: true, encoding: .utf8)
+        exit(0)
+    }
+
     static func testRules() -> Bool {
         var ok = true
         func info(_ role: String = "AXButton", _ label: String = "", _ app: String = "com.apple.Safari", _ sub: String = "") -> UIElementInfo {
@@ -136,6 +171,22 @@ enum SelfTest {
             let got = PauseCommand.parse(said)
             if got != want { ok = false }
             print(got == want ? "ok  " : "FAIL", "saying “\(said)” ->", got.map { "\($0)" } ?? "ignored")
+        }
+        for (said, want) in [("stop", PauseCommand.stop), ("please stop", .stop), ("pause", .pause), ("wacht even", .pause), ("don't stop", nil),
+                             ("the bus stop is around the corner", nil), ("continue", nil)] as [(String, PauseCommand?)] {
+            let got = PauseCommand.interrupt(said)
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", "during a task “\(said)” ->", got.map { "\($0)" } ?? "ignored")
+        }
+        for (old, new, want) in [("open the calculator", "and add", true), ("open the calculator", "open the calculators and", false), ("what is the whether in", "what is the weather", false), ("hello", "hi", false)] {
+            let got = Voice.startedOver(old, new)
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", "“\(old)” then “\(new)” ->", got ? "new sentence" : "same sentence")
+        }
+        for (text, lang) in [("The capital of France is Paris, of course.", "en"), ("De hoofdstad van Frankrijk is natuurlijk Parijs.", "nl")] {
+            let got = Voice.voice(for: text, else: "")?.language ?? "none"
+            if !got.hasPrefix(lang) { ok = false }
+            print(got.hasPrefix(lang) ? "ok  " : "FAIL", "voice for \(lang) ->", got)
         }
         return ok
     }

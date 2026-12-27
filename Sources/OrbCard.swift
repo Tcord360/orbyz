@@ -39,7 +39,8 @@ struct OrbCard: View {
     private var spring: Animation? { calm ? nil : .spring(duration: 0.65, bounce: 0.14) }
     private var energy: Double {
         if calm { return 0 }
-        if voice.listening { return 0.35 + voice.level * 0.65 }
+        if voice.listening, !agent.controlling || agent.phase == .paused { return 0.35 + voice.level * 0.65 }
+        if voice.speaking { return 0.7 }
         switch agent.phase {
         case .thinking: return 0.75
         case .acting: return 1
@@ -182,7 +183,10 @@ struct OrbCard: View {
                     .scrollBounceBehavior(.basedOnSize)
                     .frame(height: min(max(answerHeight, 20), state.corner ? 200 : 300))
                 }
-                input(answered ? "Ask a follow-up" : "Ask or give a task")
+                HStack(alignment: .top) {
+                    input(answered ? "Ask a follow-up" : "Ask or give a task")
+                    if state.corner, !answered { Spacer(minLength: 4); corners }
+                }
             }
         }
         .padding(.horizontal, state.corner ? 0 : 26).padding(.bottom, state.corner ? 0 : 26).padding(.top, state.corner ? 0 : 6)
@@ -204,7 +208,7 @@ struct OrbCard: View {
                 .onAppear { focus() }
                 .id(centred) // a fresh field, or the cursor keeps its old alignment
         } else {
-            Text(voice.listening ? (voice.transcript.isEmpty ? "Listening…" : voice.transcript) : "Click the orb to talk")
+            Text(voice.listening ? (voice.transcript.isEmpty ? "Listening…" : voice.transcript) : voice.speaking ? "Click the orb to interrupt" : "Click the orb to talk")
                 .font(state.corner ? .body : .title3)
                 .foregroundStyle(.white.opacity(voice.transcript.isEmpty || !voice.listening ? 0.55 : 1))
                 .multilineTextAlignment(centred ? .center : .leading).lineLimit(4)

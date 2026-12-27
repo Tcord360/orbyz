@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 final class AppSettings: ObservableObject {
-    private let d = UserDefaults.standard
+    private let d: UserDefaults
     @Published var provider: String { didSet { d.set(provider, forKey: "provider") } }
     @Published var geminiModel: String { didSet { d.set(geminiModel, forKey: "geminiModel") } }
     @Published var thinking: String { didSet { d.set(thinking, forKey: "thinking") } }
@@ -12,12 +12,16 @@ final class AppSettings: ObservableObject {
     @Published var askEveryStep: Bool { didSet { d.set(askEveryStep, forKey: "askEveryStep") } }
     /// The orb listens as soon as it opens, and has no text field.
     @Published var voiceMode: Bool { didSet { d.set(voiceMode, forKey: "voiceMode") } }
+    /// With voiceMode: the microphone stays on for as long as the orb is open.
+    @Published var alwaysListen: Bool { didSet { d.set(alwaysListen, forKey: "alwaysListen") } }
+    @Published var speechLanguage: String { didSet { d.set(speechLanguage, forKey: "speechLanguage") } }
     @Published var showSettings = false // not saved
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var shortcut: Shortcut { didSet { d.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") } }
     @Published private(set) var keys: [String]
 
-    init(loadKeys: Bool = true) {
+    init(loadKeys: Bool = true, defaults: UserDefaults = .standard) {
+        d = defaults
         provider = d.string(forKey: "provider") ?? "gemini"
         geminiModel = d.string(forKey: "geminiModel") ?? "gemini-helium"
         thinking = d.string(forKey: "thinking") ?? "low"
@@ -26,6 +30,8 @@ final class AppSettings: ObservableObject {
         localFast = d.bool(forKey: "localFast")
         askEveryStep = d.bool(forKey: "askEveryStep")
         voiceMode = d.bool(forKey: "voiceMode")
+        alwaysListen = d.bool(forKey: "alwaysListen")
+        speechLanguage = d.string(forKey: "speechLanguage") ?? ""
         speakReplies = d.bool(forKey: "speakReplies")
         shortcut = d.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
         keys = loadKeys ? KeyStore().loadOrMigrate() : []

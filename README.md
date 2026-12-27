@@ -21,10 +21,11 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 - Ask a question and it answers without looking at or touching your Mac.
 - Ask it to open, hide or quit an app, or open a website, and it does so instantly without looking at your screen.
 - Give it a task and the orb glides to the corner while it works. Drag it wherever you like.
-- Turn on "Talk instead of typing" in Settings to have it listen as soon as it opens.
+- Turn on "Talk instead of typing" in Settings to have it listen as soon as it opens. It listens again after each answer.
+- Turn on "Always listening" as well to keep the microphone on until you close the orb. It pauses only while the orb talks. During a task you can say "pause" or "stop". Anything it hears nearby is treated as a request and sent to your model, so close the orb when you are done.
 
 ## Staying in control
-- Press **Esc twice** to stop. Move the mouse to pause, then say "continue" (or "stop"), or click the button. The microphone is on only while the orb is listening or a task is paused.
+- Press **Esc twice** to stop. Move the mouse to pause, then say "continue" (or "stop"), or click the button. The microphone is on only while the orb is listening or a task is paused, unless you turn on Always listening.
 - It asks before steps that look risky: sending, buying, deleting, changing system settings, using a terminal or a password manager. The check reads button names, so it can miss some. "Ask before every step" is the strictest setting.
 - It does not type into password fields that macOS marks as such.
 

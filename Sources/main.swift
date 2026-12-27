@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.window.subtitle = self.settings.brainName
         }.store(in: &bag)
 
+        settings.$speechLanguage.sink { [weak self] in self?.voice.language = $0 }.store(in: &bag)
+        settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
         makePanel()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Icons.menuBar()
@@ -111,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.contentView = host
         NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: panel).sink { [weak self] _ in
             guard let self, self.state.answer.isEmpty, !self.state.corner, !self.agent.running, !self.voice.requesting else { return }
-            self.closeOrb() // an answer stays until it is closed
+            if self.always { self.tuck() } else { self.closeOrb() } // an answer stays until it is closed
         }.store(in: &bag)
     }
 
@@ -151,7 +153,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         voice.listening ? voice.stop() : listen()
     }
 
-    private func listen() { voice.hear { [weak self] in if !$0.isEmpty { self?.submit($0) } } }
+    /// The microphone stays on for as long as the orb is open.
+    private var always: Bool { settings.voiceMode && settings.alwaysListen }
+
+    private func listen() { voice.hear(forever: always) { [weak self] in if !$0.isEmpty { self?.submit($0) } } }
+
+    /// After an answer: wait for the next thing the user says.
+    private func listenOn() {
+        guard settings.voiceMode, !muted, state.open, !agent.running, !voice.listening, !voice.speaking else { return }
+        listen()
+    }
+
+    /// Out of the way in the corner, but still open and listening.
+    private func tuck() {
+        guard state.open, !state.corner else { return }
+        releaseKeyboard()
+        growAround()
+        state.corner = true
+        move(to: cornerFrame(OrbCard.window))
+    }
 
     private func submit(_ raw: String) {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -180,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let app = lastApp.flatMap { $0.isTerminated ? nil : $0 } ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
             if let app { NSApp.yieldActivation(to: app); app.activate() }
         }
+        phaseChanged(agent.phase)
     }
 
     private func releaseKeyboard() {
@@ -188,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func finished() {
-        voice.stop()
+        voice.stop(); ear = .off
         let last = agent.log.last, text = last?.text ?? ""
         if fromOrb {
             fromOrb = false
@@ -198,13 +219,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             panel.wantsKeyboard = true // available again, but not taken: the user may be typing elsewhere
             if agent.wasDirect, !state.failed {
                 // The app that just opened gets the keyboard, and the orb leaves by itself.
+                if always { tuck(); releaseKeyboard(); listenOn(); return }
                 releaseKeyboard()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
                     if state.answer == text, !agent.running, !voice.listening { closeOrb() }
                 }
                 return
             }
-            if settings.voiceMode || settings.speakReplies { voice.say(text) }
+            if settings.voiceMode || settings.speakReplies { voice.say(text) { [weak self] in self?.listenOn() } }
         } else if agent.wasDirect, last?.kind != .error {
             return // do not jump in front of the app that just opened
         } else {
@@ -214,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func questionChanged(_ q: String?) {
-        guard let q else { voice.stop(); voice.hush(); if agent.controlling { releaseKeyboard() }; return }
+        guard let q else { voice.stop(); voice.hush(); ear = .off; if agent.controlling { releaseKeyboard() }; phaseChanged(agent.phase); return }
         if settings.voiceMode { voice.say(q) { [weak self] in self?.answerByVoice() } }
         else {
             panel.wantsKeyboard = true; panel.makeKeyAndOrderFront(nil); state.focusTick += 1
@@ -223,20 +245,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func answerByVoice() {
-        voice.hear { [weak self] t in if !t.isEmpty, self?.agent.question != nil { self?.agent.answer(t) } }
+        voice.hear(forever: always) { [weak self] t in if !t.isEmpty, self?.agent.question != nil { self?.agent.answer(t) } }
     }
 
-    private var watchingForResume = false
+    private enum Ear { case off, resume, interrupt }
+    private var ear = Ear.off
     var muted = false // the demo leaves the microphone alone
     private func phaseChanged(_ p: Agent.Phase) {
-        if p == .paused, !muted, settings.voiceMode || Voice.allowed {
-            watchingForResume = true
-            voice.watch { [weak self] said in
-                guard let self, let command = PauseCommand.parse(said) else { return false }
-                DispatchQueue.main.async { command == .resume ? self.agent.resume() : self.agent.stop() }
-                return true
+        let working = agent.controlling && (p == .thinking || p == .acting)
+        let want: Ear = muted ? .off : p == .paused && (settings.voiceMode || Voice.allowed) ? .resume : working && always ? .interrupt : .off
+        guard want != ear else { return }
+        let had = ear
+        ear = want
+        if want == .off { if had != .off { voice.stop() }; return }
+        voice.watch { [weak self] said in
+            guard let self, let command = want == .resume ? PauseCommand.parse(said) : PauseCommand.interrupt(said) else { return false }
+            DispatchQueue.main.async {
+                switch command { case .resume: self.agent.resume(); case .pause: self.agent.pause(); case .stop: self.agent.stop() }
             }
-        } else if p != .paused, watchingForResume { watchingForResume = false; voice.stop() }
+            return true
+        }
     }
 
     // MARK: Moving the panel
@@ -370,10 +398,11 @@ if CommandLine.arguments.contains("--selftest"), !CommandLine.arguments.contains
 } else {
     MainActor.assumeIsolated {
         let demo = CommandLine.arguments.contains("demo")
-        let delegate = AppDelegate(settings: AppSettings(loadKeys: !demo))
+        let delegate = AppDelegate(settings: demo ? AppSettings(loadKeys: false, defaults: UserDefaults(suiteName: "local.deskhand.app.test")!) : AppSettings())
         NSApplication.shared.delegate = delegate // weak, but run() below keeps `delegate` alive
         NSApplication.shared.setActivationPolicy(.regular)
-        if demo { Task { @MainActor in await SelfTest.demo(delegate, to: CommandLine.arguments.last!) } }
+        if CommandLine.arguments.contains("voice") { Task { @MainActor in await SelfTest.talk(delegate, CommandLine.arguments) } }
+        else if demo { Task { @MainActor in await SelfTest.demo(delegate, to: CommandLine.arguments.last!) } }
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
     }
 }
