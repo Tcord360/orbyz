@@ -11,6 +11,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private let pipeline: MTLRenderPipelineState
     /// 0 is calm, 1 is lively. Eased every frame, so changes never jump.
     var targetEnergy: Float = 0.3
+    /// While someone talks: how loud, asked for every frame so SwiftUI has nothing to redraw.
+    var live: (() -> Double)?
     /// Black and white, bolder dots and a set number of them: used for the logo.
     var mono: Float = 0, weight: Float = 1, fixedCount: Int?
     private var energy: Float = 0, time: Float = 0
@@ -39,7 +41,12 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         let now = CACurrentMediaTime(), dt = Float(min(now - last, 0.05))
         last = now
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable, let cb = queue.makeCommandBuffer() else { return }
+        if let live { targetEnergy = Float(0.35 + live() * 0.65) }
         step(dt)
+        // Slow drifting looks the same at 30 pictures a second and costs half. Lively moments get 60.
+        let lively = max(targetEnergy, energy) > 0.5 && view.bounds.width > 150 && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        let rate = lively ? 60 : 30
+        if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
         encode(cb, pass, pixels: Float(view.drawableSize.width))
         cb.present(drawable); cb.commit()
     }
@@ -153,6 +160,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
 struct OrbView: NSViewRepresentable {
     var energy: Double
     var running = true
+    var live: (() -> Double)?
 
     final class Holder { let renderer = OrbRenderer.make() }
     func makeCoordinator() -> Holder { Holder() }
@@ -170,6 +178,7 @@ struct OrbView: NSViewRepresentable {
 
     func updateNSView(_ v: MTKView, context: Context) {
         context.coordinator.renderer?.targetEnergy = Float(energy)
+        context.coordinator.renderer?.live = live
         v.isPaused = !running // costs nothing while hidden
     }
 }

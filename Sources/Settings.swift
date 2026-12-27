@@ -14,6 +14,8 @@ final class AppSettings: ObservableObject {
     @Published var voiceMode: Bool { didSet { d.set(voiceMode, forKey: "voiceMode") } }
     /// With voiceMode: the microphone stays on for as long as the orb is open.
     @Published var alwaysListen: Bool { didSet { d.set(alwaysListen, forKey: "alwaysListen") } }
+    /// With voiceMode: the user can talk through an answer.
+    @Published var interrupt: Bool { didSet { d.set(interrupt, forKey: "interrupt") } }
     @Published var speechLanguage: String { didSet { d.set(speechLanguage, forKey: "speechLanguage") } }
     @Published var voiceEngine: VoiceEngine { didSet { d.set(voiceEngine.rawValue, forKey: "voiceEngine") } }
     @Published var localVoice: Int { didSet { d.set(localVoice, forKey: "localVoice") } }
@@ -37,6 +39,7 @@ final class AppSettings: ObservableObject {
         voiceEngine = d.string(forKey: "voiceEngine").flatMap(VoiceEngine.init) ?? .mac
         localVoice = min(max(d.integer(forKey: "localVoice"), 0), LocalTalker.voices.count - 1)
         cloudVoice = d.string(forKey: "cloudVoice") ?? "Kore"
+        interrupt = d.bool(forKey: "interrupt")
         speechLanguage = d.string(forKey: "speechLanguage") ?? ""
         speakReplies = d.bool(forKey: "speakReplies")
         shortcut = d.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard

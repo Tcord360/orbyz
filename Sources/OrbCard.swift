@@ -37,9 +37,10 @@ struct OrbCard: View {
     private var canType: Bool { !settings.voiceMode || voice.error != nil }
     private var orbSize: CGFloat { state.corner ? 84 : 330 }
     private var spring: Animation? { calm ? nil : .spring(duration: 0.65, bounce: 0.14) }
+    private var hearing: Bool { voice.listening && !voice.speaking && (!agent.controlling || agent.phase == .paused) }
     private var energy: Double {
         if calm { return 0 }
-        if voice.listening, !agent.controlling || agent.phase == .paused { return 0.35 + voice.level * 0.65 }
+        if hearing { return 0.35 }
         if voice.speaking { return 0.7 }
         switch agent.phase {
         case .thinking: return 0.75
@@ -102,7 +103,7 @@ struct OrbCard: View {
     private var orb: some View {
         ZStack {
             Color.black.opacity(0.001)
-            OrbView(energy: energy, running: state.open && !calm).allowsHitTesting(false)
+            OrbView(energy: energy, running: state.open && !calm, live: hearing && !calm ? { [weak voice] in MainActor.assumeIsolated { voice?.level ?? 0 } } : nil).allowsHitTesting(false)
         }
         .frame(width: orbSize, height: orbSize)
         .contentShape(Circle())
@@ -209,9 +210,9 @@ struct OrbCard: View {
                 .onAppear { focus() }
                 .id(centred) // a fresh field, or the cursor keeps its old alignment
         } else {
-            Text(voice.listening ? (voice.transcript.isEmpty ? "Listening…" : voice.transcript) : voice.speaking ? "Click the orb to interrupt" : "Click the orb to talk")
+            Text(voice.speaking ? (voice.listening ? "Start talking to interrupt" : "Click the orb to interrupt") : voice.listening ? (voice.said.isEmpty ? "Listening…" : voice.said) : "Click the orb to talk")
                 .font(state.corner ? .body : .title3)
-                .foregroundStyle(.white.opacity(voice.transcript.isEmpty || !voice.listening ? 0.55 : 1))
+                .foregroundStyle(.white.opacity(voice.speaking || voice.said.isEmpty || !voice.listening ? 0.55 : 1))
                 .multilineTextAlignment(centred ? .center : .leading).lineLimit(4)
                 .contentTransition(.opacity).animation(.easeOut(duration: 0.15), value: voice.transcript)
         }

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 struct LogLine: Identifiable {
-    enum Kind { case user, assistant, step, error }
+    enum Kind: String { case user, assistant, step, error }
     let id = UUID(); let kind: Kind; let text: String
 }
 
@@ -32,16 +32,27 @@ final class Agent: ObservableObject {
     private var resumeWait: CheckedContinuation<Void, Never>?
     private(set) var ignoreMouseUntil = Date.distantPast
 
-    init(settings: AppSettings) { self.settings = settings }
+    let history: History?
+    init(settings: AppSettings, history: History? = nil) { self.settings = settings; self.history = history }
     var running: Bool { phase != .idle }
 
-    func newChat() { guard !running else { return }; log = []; fresh = 0 }
-    private var fresh = 0 // the conversation started here; earlier lines stay readable but are not sent along
-    /// A new conversation that keeps the old one in the chat window.
-    func startFresh() {
+    private(set) var conversation = UUID()
+    /// Every conversation is saved, so starting a new one loses nothing.
+    func newChat(saving: Bool = true) {
         guard !running else { return }
-        if let l = log.last, l.kind != .step || l.text != "New conversation" { log.append(LogLine(kind: .step, text: "New conversation")) }
-        fresh = log.count
+        if saving { save() }
+        log = []; conversation = UUID()
+    }
+    /// Continues an earlier conversation.
+    func open(_ c: Conversation) {
+        guard !running else { return }
+        save()
+        conversation = c.id
+        log = c.lines.map { LogLine(kind: LogLine.Kind(rawValue: $0.kind) ?? .step, text: $0.text) }
+    }
+    func save() {
+        guard let history, log.contains(where: { $0.kind == .user }) else { return }
+        history.save(Conversation(id: conversation, changed: Date(), lines: log.map { .init(kind: $0.kind.rawValue, text: $0.text) }))
     }
 
     func run(_ text: String) {
@@ -50,6 +61,7 @@ final class Agent: ObservableObject {
         let prompt = withHistory(text)
         wasDirect = false
         log.append(LogLine(kind: .user, text: text))
+        save()
         phase = .thinking; status = "Thinking…"
         task = Task {
             var last = ""
@@ -59,6 +71,7 @@ final class Agent: ObservableObject {
                 last = stopped ? "Stopped." : error.localizedDescription
                 log.append(LogLine(kind: stopped ? .step : .error, text: last))
             }
+            save()
             mac.releaseAll()
             clickThrough(false)
             controlling = false; phase = .idle; status = ""
@@ -68,7 +81,7 @@ final class Agent: ObservableObject {
 
     /// Recent turns as text, so a question and a task can follow on from each other.
     private func withHistory(_ text: String) -> String {
-        let turns = log[min(fresh, log.count)...].filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
+        let turns = log.filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
             .map { ($0.kind == .user ? "User: " : "You: ") + $0.text.prefix(1500) }
         return turns.isEmpty ? text : "[Earlier in this conversation]\n" + turns.joined(separator: "\n") + "\n\n[New message]\n" + text
     }

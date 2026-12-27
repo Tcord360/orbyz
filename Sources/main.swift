@@ -16,7 +16,8 @@ final class FirstClickView<V: View>: NSHostingView<V> {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let settings: AppSettings
-    lazy var agent = Agent(settings: settings)
+    let history: History?
+    lazy var agent = Agent(settings: settings, history: history)
     let voice = Voice(), updater = Updater(), state = OrbState()
     var window: NSWindow!, panel: OrbPanel!, statusItem: NSStatusItem!
     private var fromOrb = false
@@ -30,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Top right point of the card in the corner. Follows the user when they drag it.
     private var anchor: NSPoint?
 
-    init(settings: AppSettings = AppSettings()) { self.settings = settings; super.init() }
+    init(settings: AppSettings = AppSettings(), history: History? = nil) { self.settings = settings; self.history = history; super.init() }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.mainMenu = makeMenu()
@@ -50,6 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         voice.talker = { [weak self] in self?.settings.talker }
         settings.$speechLanguage.sink { [weak self] in self?.voice.language = $0 }.store(in: &bag)
         settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
+        if let history {
+            func tidy() { Task.detached(priority: .background) { history.tidy() } }
+            tidy()
+            let t = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in tidy() }
+            t.tolerance = 1800
+        }
         makePanel()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = Icons.menuBar()
@@ -67,9 +74,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }.store(in: &bag)
         lastApp = NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
 
-        let mask: NSEvent.EventTypeMask = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown]
-        NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] e in self?.watch(e) }
-        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.watch(e); return e }
 
         HotKey.shared.action = { [weak self] in self?.toggleOrb() }
         if !HotKey.shared.register(settings.shortcut) {
@@ -80,6 +84,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows f: Bool) -> Bool { show(); return false }
     func applicationWillTerminate(_ n: Notification) { agent.stop(); agent.mac.releaseAll() }
+
+    private var monitors: [Any] = []
+    /// Orbyz only follows the mouse and keyboard while it is busy.
+    private func watchInput(_ on: Bool) {
+        guard on == monitors.isEmpty else { return }
+        monitors.forEach(NSEvent.removeMonitor); monitors = []
+        guard on else { return }
+        let mask: NSEvent.EventTypeMask = [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown]
+        monitors = [NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] e in self?.watch(e) },
+                    NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.watch(e); return e }].compactMap { $0 }
+    }
 
     /// The user's own input always wins: Esc twice stops, moving the mouse pauses.
     private func watch(_ e: NSEvent) {
@@ -126,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func openOrb() {
         let glide = state.open && state.corner
-        if !agent.running { state.text = ""; state.answer = ""; agent.startFresh() }
+        if !agent.running { state.text = ""; state.answer = ""; agent.newChat() }
         if settings.voiceEngine == .local, settings.voiceMode || settings.speakReplies { LocalTalker.warm() }
         let mouse = NSEvent.mouseLocation
         let f = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
@@ -152,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func talk() {
         if agent.question != nil { voice.listening ? voice.stop() : answerByVoice(); return }
         guard settings.voiceMode, !agent.running else { return }
+        if voice.speaking { voice.stop(); voice.hush(); listen(); return }
         voice.listening ? voice.stop() : listen()
     }
 
@@ -159,6 +175,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var always: Bool { settings.voiceMode && settings.alwaysListen }
 
     private func listen() { voice.hear(forever: always) { [weak self] in if !$0.isEmpty { self?.submit($0) } } }
+
+    func answerAloud(_ text: String) {
+        guard settings.voiceMode || settings.speakReplies else { return }
+        voice.canBeInterrupted = settings.voiceMode && settings.interrupt && !muted
+        voice.say(text) { [weak self] in self?.listenOn() }
+        if settings.voiceMode, settings.interrupt, !muted { voice.hear(forever: always, over: text) { [weak self] in if !$0.isEmpty { self?.submit($0) } } }
+    }
 
     /// After an answer: wait for the next thing the user says.
     private func listenOn() {
@@ -228,7 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 }
                 return
             }
-            if settings.voiceMode || settings.speakReplies { voice.say(text) { [weak self] in self?.listenOn() } }
+            answerAloud(text)
         } else if agent.wasDirect, last?.kind != .error {
             return // do not jump in front of the app that just opened
         } else {
@@ -254,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var ear = Ear.off
     var muted = false // the demo leaves the microphone alone
     private func phaseChanged(_ p: Agent.Phase) {
+        watchInput(p != .idle)
         let working = agent.controlling && (p == .thinking || p == .acting)
         let want: Ear = muted ? .off : p == .paused && (settings.voiceMode || Voice.allowed) ? .resume : working && always ? .interrupt : .off
         guard want != ear else { return }
@@ -394,13 +418,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 }
 
+if CommandLine.arguments.contains("--voice-helper") { LocalTalker.serve() }
 if CommandLine.arguments.contains("--selftest"), !CommandLine.arguments.contains("demo") {
     Task { @MainActor in exit(await SelfTest.run(CommandLine.arguments) ? 0 : 1) }
     RunLoop.main.run()
 } else {
     MainActor.assumeIsolated {
         let demo = CommandLine.arguments.contains("demo")
-        let delegate = AppDelegate(settings: demo ? AppSettings(loadKeys: false, defaults: UserDefaults(suiteName: "local.deskhand.app.test")!) : AppSettings())
+        let delegate = AppDelegate(settings: demo ? AppSettings(loadKeys: false, defaults: UserDefaults(suiteName: "local.deskhand.app.test")!) : AppSettings(), history: demo ? nil : History())
         NSApplication.shared.delegate = delegate // weak, but run() below keeps `delegate` alive
         NSApplication.shared.setActivationPolicy(.regular)
         if CommandLine.arguments.contains("voice") { Task { @MainActor in await SelfTest.talk(delegate, CommandLine.arguments) } }

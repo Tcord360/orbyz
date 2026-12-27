@@ -25,7 +25,8 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 - Turn on "Always listening" as well to keep the microphone on until you close the orb. It pauses only while the orb talks. During a task you can say "pause" or "stop". Anything it hears nearby is treated as a request and sent to your model, so close the orb when you are done.
 
 ## Staying in control
-- Each time you open the orb, a new conversation starts. Earlier ones stay readable in the chat window.
+- Each time you open the orb, a new conversation starts. Earlier ones are under History (the clock) in the chat window. They stay on your Mac as text for 30 days, 5 GB at most.
+- Turn on "Interrupt by talking" in Settings to talk through an answer. Say "stop" to only silence it.
 - Under Settings → Voice, choose who reads answers aloud: this Mac's voice, an AI voice on this Mac (one 122 MB download, works offline, 31 languages) or an AI voice from Google with your Gemini key.
 - Press **Esc twice** to stop. Move the mouse to pause, then say "continue" (or "stop"), or click the button. The microphone is on only while the orb is listening or a task is paused, unless you turn on Always listening.
 - It asks before steps that look risky: sending, buying, deleting, changing system settings, using a terminal or a password manager. The check reads button names, so it can miss some. "Ask before every step" is the strictest setting.

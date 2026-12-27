@@ -23,6 +23,31 @@ final class SpeechPlayer {
     private var moved: NSObjectProtocol?
     private(set) var firstSound: Double? // seconds until speech began, for tests
     private(set) var seconds = 0.0
+    private(set) var paused = false
+    /// How loud each twentieth of a second is, so the microphone knows what to expect.
+    private var loud: [Float] = [], end = 0.0
+    /// Tests keep the sound itself, to play it back into the pretend microphone.
+    var keep = false
+    private var kept: [Float] = []
+
+    /// Seconds into the speech.
+    private var now: Double {
+        guard !paused, let t = node.lastRenderTime, t.isSampleTimeValid, let p = node.playerTime(forNodeTime: t) else { return 0 }
+        return max(0, Double(p.sampleTime) / p.sampleRate)
+    }
+    var position: Double { now }
+    /// The loudest it was just now. Wireless speakers can be up to half a second late.
+    var loudness: Double {
+        let i = Int(now * 20), a = max(0, i - 10), b = min(loud.count, i + 2)
+        return a < b ? Double(loud[a..<b].max() ?? 0) : 0
+    }
+    func echo(_ n: Int, rate r: Double, late: Double) -> [Float] {
+        let t = now - late
+        guard !paused, job != nil, t > 0 else { return [] }
+        return (0..<n).map { let i = Int((t + Double($0) / r) * rate); return i < kept.count ? kept[i] : 0 }
+    }
+    func pause() { guard job != nil, !paused else { return }; paused = true; node.pause() }
+    func resume() { guard paused else { return }; paused = false; node.play() }
 
     init() {
         engine.attach(node)
@@ -40,7 +65,7 @@ final class SpeechPlayer {
         stop()
         run += 1
         let mine = run, began = Date(), flag = Flag()
-        self.done = done; waiting = 0; made = false; firstSound = nil; seconds = 0
+        self.done = done; waiting = 0; made = false; firstSound = nil; seconds = 0; loud = []; end = 0; kept = []
         engine.mainMixerNode.outputVolume = volume
         job = Task { @MainActor [weak self] in
             await withTaskCancellationHandler {
@@ -74,6 +99,12 @@ final class SpeechPlayer {
         let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(s.samples.count))!
         b.frameLength = b.frameCapacity
         s.samples.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count) }
+        end = max(end, now) // it may have run dry while waiting for this piece
+        let step = max(1, Int(s.rate / 20))
+        while loud.count < Int(end * 20) { loud.append(0) }
+        for i in stride(from: 0, to: s.samples.count, by: step) { let p = s.samples[i..<min(i + step, s.samples.count)]; loud.append((p.reduce(0) { $0 + $1 * $1 } / Float(p.count)).squareRoot() * 9) }
+        if keep { while kept.count < Int(end * s.rate) { kept.append(0) }; kept += s.samples }
+        end += Double(s.samples.count) / s.rate
         waiting += 1; seconds += Double(s.samples.count) / s.rate
         node.scheduleBuffer(b, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             Task { @MainActor in
@@ -82,7 +113,7 @@ final class SpeechPlayer {
                 if self.made, self.waiting == 0 { self.finish(nil, "") }
             }
         }
-        if !node.isPlaying { node.play() }
+        if !node.isPlaying, !paused { node.play() }
     }
 
     private func finish(_ error: String?, _ rest: String) {
@@ -91,7 +122,7 @@ final class SpeechPlayer {
         d?(error, rest)
     }
     func stop() {
-        run += 1; done = nil
+        run += 1; done = nil; paused = false
         job?.cancel(); job = nil
         node.stop()
         if engine.isRunning { engine.stop() }
@@ -130,6 +161,39 @@ enum SpokenText {
     }
 }
 
+/// The Mac's own voice as sound, for when Orbyz must know what it is playing.
+final class MacTalker: NSObject, Talker, AVSpeechSynthesizerDelegate, @unchecked Sendable {
+    private let language: String, speaker = AVSpeechSynthesizer()
+    private let lock = NSLock()
+    private var samples: [Float] = [], rate = 22050.0, waiting: CheckedContinuation<Sound, Never>?
+
+    init(language: String) { self.language = language; super.init(); speaker.delegate = self }
+
+    func sound(_ text: String, cancelled: @escaping @Sendable () -> Bool) async throws -> Sound {
+        let u = AVSpeechUtterance(string: text)
+        u.voice = await Voice.voice(for: text, else: language)
+        return await withCheckedContinuation { c in
+            lock.withLock { samples = []; waiting = c }
+            speaker.write(u) { [weak self] b in
+                guard let self, let b = b as? AVAudioPCMBuffer, b.frameLength > 0 else { return }
+                let n = Int(b.frameLength)
+                self.lock.withLock {
+                    self.rate = b.format.sampleRate
+                    if let f = b.floatChannelData?[0] { self.samples += UnsafeBufferPointer(start: f, count: n) }
+                    else if let i = b.int16ChannelData?[0] { self.samples += UnsafeBufferPointer(start: i, count: n).map { Float($0) / 32768 } }
+                }
+            }
+        }
+    }
+    // macOS does not always send the empty last buffer, but it does say when it is done.
+    private func over() {
+        let (c, s) = lock.withLock { let r = (waiting, Sound(samples: samples, rate: rate)); waiting = nil; return r }
+        c?.resume(returning: s)
+    }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { over() }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { over() }
+}
+
 // MARK: Local voice
 
 /// Supertonic 3 through sherpa-onnx, all on this Mac.
@@ -151,19 +215,80 @@ final class LocalTalker: Talker, @unchecked Sendable {
     func sound(_ text: String, cancelled: @escaping @Sendable () -> Bool) async throws -> Sound {
         let lang = Self.language(text, own: language) ?? "en", sid = Int32(voice)
         return try await withCheckedThrowingContinuation { c in
-            Engine.queue.async { c.resume(with: Result { try Engine.speak(text, lang, sid, cancelled) }) }
+            Helper.queue.async { c.resume(with: Result { if cancelled() { throw CancellationError() }; return try Helper.speak(text, lang, sid) }) }
         }
     }
     /// Loads the voice ahead of time, so the first answer starts quickly.
-    static func warm() { if VoiceModel.installed { Engine.queue.async { _ = try? Engine.load() } } }
-    static func unload() { Engine.queue.async { Engine.unload() } }
+    static func warm() { if VoiceModel.installed { Helper.queue.async { try? Helper.start() } } }
+    static func unload() { Helper.queue.async { Helper.end() } }
+    static var helper: Int32? { Helper.queue.sync { Helper.pid } }
 
-    /// Only used on its own queue.
-    private enum Engine {
+    /// The voice runs in a second copy of Orbyz that quits when it is quiet, because only then does macOS get all of its memory back.
+    private enum Helper {
         static let queue = DispatchQueue(label: "voice", qos: .userInitiated)
+        nonisolated(unsafe) private static var p: Process?
+        nonisolated(unsafe) private static var to: FileHandle?, from: FileHandle?
+        nonisolated(unsafe) private static var used = Date()
+        static var pid: Int32? { p.flatMap { $0.isRunning ? $0.processIdentifier : nil } }
+
+        static func start() throws {
+            used = Date()
+            if pid != nil { return }
+            end()
+            signal(SIGPIPE, SIG_IGN) // a helper that died must not take the app with it
+            let n = Process(), i = Pipe(), o = Pipe()
+            n.executableURL = Bundle.main.executableURL; n.arguments = ["--voice-helper"]
+            n.standardInput = i; n.standardOutput = o; n.standardError = FileHandle.nullDevice
+            try n.run()
+            p = n; to = i.fileHandleForWriting; from = o.fileHandleForReading
+            rest()
+        }
+        static func speak(_ text: String, _ lang: String, _ sid: Int32) throws -> Sound {
+            guard VoiceModel.installed else { throw ControlError("The local voice isn’t downloaded.") }
+            for attempt in 0..<2 {
+                do {
+                    try start()
+                    try to!.write(contentsOf: JSONSerialization.data(withJSONObject: ["text": text, "lang": lang, "sid": Int(sid)]) + Data([10]))
+                    let head = try read(8).withUnsafeBytes { ($0.loadUnaligned(fromByteOffset: 0, as: Int32.self), $0.loadUnaligned(fromByteOffset: 4, as: Int32.self)) }
+                    used = Date()
+                    guard head.0 > 0 else { throw ControlError("The local voice could not read this. If it keeps happening, delete it in Settings and download it again.") }
+                    let d = try read(Int(head.0) * 4)
+                    return Sound(samples: d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, rate: Double(head.1))
+                } catch let e as ControlError where attempt == 1 || pid != nil { throw e } catch { end(); if attempt == 1 { throw error } }
+            }
+            throw ControlError("The local voice stopped working.")
+        }
+        private static func read(_ n: Int) throws -> Data {
+            var d = Data(); d.reserveCapacity(n)
+            while d.count < n { guard let more = try from!.read(upToCount: n - d.count), !more.isEmpty else { throw ControlError("The local voice stopped working.") }; d += more }
+            return d
+        }
+        /// Quits after 45 quiet seconds.
+        private static func rest() {
+            let mine = pid
+            queue.asyncAfter(deadline: .now() + 15) { guard mine != nil, mine == pid else { return }; if Date().timeIntervalSince(used) > 45 { end() } else { rest() } }
+        }
+        static func end() { try? to?.close(); try? from?.close(); if p?.isRunning == true { p?.terminate() }; p = nil; to = nil; from = nil }
+    }
+
+    /// The helper itself: one request per line in, sound out. It ends when Orbyz does.
+    static func serve() -> Never {
+        _ = try? Engine.load()
+        while let line = readLine() {
+            guard let j = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any], let text = j["text"] as? String else { continue }
+            let s = try? Engine.speak(text, j["lang"] as? String ?? "en", Int32(j["sid"] as? Int ?? 0))
+            var head = [Int32(s?.samples.count ?? 0), Int32(s?.rate ?? 0)]
+            var out = Data(bytes: &head, count: 8)
+            s?.samples.withUnsafeBufferPointer { out.append(Data(buffer: $0)) }
+            guard (try? FileHandle.standardOutput.write(contentsOf: out)) != nil else { break }
+        }
+        exit(0)
+    }
+
+    /// Only used inside the helper.
+    private enum Engine {
         nonisolated(unsafe) private static var tts: OpaquePointer?
         nonisolated(unsafe) private static var lib: UnsafeMutableRawPointer?
-        nonisolated(unsafe) private static var used = Date()
 
         private static func f<T>(_ name: String, _ t: T.Type) throws -> T {
             if lib == nil { lib = dlopen(Bundle.main.bundlePath + "/Contents/Frameworks/libsherpa-onnx-c-api.dylib", RTLD_NOW | RTLD_LOCAL) }
@@ -171,7 +296,6 @@ final class LocalTalker: Talker, @unchecked Sendable {
             return unsafeBitCast(p, to: t)
         }
         static func load() throws -> OpaquePointer {
-            used = Date()
             if let tts { return tts }
             guard VoiceModel.installed else { throw ControlError("The local voice isn’t downloaded.") }
             let create = try f("SherpaOnnxCreateOfflineTts", (@convention(c) (UnsafePointer<SherpaOnnxOfflineTtsConfig>?) -> OpaquePointer?).self)
@@ -187,14 +311,12 @@ final class LocalTalker: Talker, @unchecked Sendable {
             c.model.supertonic.tts_json = file("tts.json")
             c.model.supertonic.unicode_indexer = file("unicode_indexer.bin")
             c.model.supertonic.voice_style = file("voice.bin")
-            c.model.num_threads = 4; c.model.provider = s("cpu"); c.max_num_sentences = 1; c.silence_scale = 0.2
+            c.model.num_threads = Int32(ProcessInfo.processInfo.environment["ORBYZ_THREADS"] ?? "") ?? 2; c.model.provider = s("cpu"); c.max_num_sentences = 1; c.silence_scale = 0.2
             guard let t = create(&c) else { throw ControlError("The local voice could not be loaded. Delete it in Settings and download it again.") }
             tts = t
-            rest()
             return t
         }
-        static func speak(_ text: String, _ lang: String, _ sid: Int32, _ cancelled: @escaping @Sendable () -> Bool) throws -> Sound {
-            if cancelled() { throw CancellationError() }
+        static func speak(_ text: String, _ lang: String, _ sid: Int32) throws -> Sound {
             let t = try load()
             let make = try f("SherpaOnnxOfflineTtsGenerateWithConfig", (@convention(c) (OpaquePointer?, UnsafePointer<CChar>?, UnsafePointer<SherpaOnnxGenerationConfig>?,
                 SherpaOnnxGeneratedAudioProgressCallbackWithArg?, UnsafeMutableRawPointer?) -> UnsafePointer<SherpaOnnxGeneratedAudio>?).self)
@@ -202,18 +324,9 @@ final class LocalTalker: Talker, @unchecked Sendable {
             var g = SherpaOnnxGenerationConfig()
             g.sid = sid; g.speed = 1.1; g.num_steps = 8; g.silence_scale = 0.2
             let out = "{\"lang\":\"\(lang)\"}".withCString { extra in g.extra = extra; return make(t, text, &g, nil, nil) }
-            used = Date()
             guard let out, out.pointee.n > 0, let p = out.pointee.samples else { throw ControlError("The local voice made no sound.") }
             defer { drop(out) }
             return Sound(samples: Array(UnsafeBufferPointer(start: p, count: Int(out.pointee.n))), rate: Double(out.pointee.sample_rate))
-        }
-        /// Gives the memory back after five quiet minutes.
-        private static func rest() {
-            queue.asyncAfter(deadline: .now() + 60) { if tts == nil { return }; if Date().timeIntervalSince(used) > 300 { unload() } else { rest() } }
-        }
-        static func unload() {
-            guard let t = tts, let drop = try? f("SherpaOnnxDestroyOfflineTts", (@convention(c) (OpaquePointer?) -> Void).self) else { return }
-            drop(t); tts = nil
         }
     }
 }

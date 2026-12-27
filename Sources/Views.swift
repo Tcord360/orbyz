@@ -9,6 +9,7 @@ struct MainView: View {
     @ObservedObject var updater: Updater
     @State private var canControl = MacControl.canControl
     @State private var canSee = MacControl.canSee
+    @State private var showHistory = false
     @FocusState private var typing: Bool
     private let tick = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
 
@@ -23,10 +24,12 @@ struct MainView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button { agent.newChat() } label: { Label("New chat", systemImage: "square.and.pencil") }.disabled(agent.running)
+                if agent.history != nil { Button { showHistory = true } label: { Label("History", systemImage: "clock") }.help("Earlier conversations") }
                 Button { settings.showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
             }
         }
         .sheet(isPresented: $settings.showSettings) { SettingsView(settings: settings, updater: updater, voice: voice) }
+        .sheet(isPresented: $showHistory) { if let h = agent.history { HistoryView(history: h, agent: agent) } }
         .onReceive(tick) { _ in canControl = MacControl.canControl; canSee = MacControl.canSee }
         .onReceive(voice.$transcript) { if voice.listening { text = $0 } }
         .onAppear { typing = true }
@@ -134,6 +137,9 @@ struct SettingsView: View {
                     Text("The orb starts listening as soon as you open it, answers aloud, and has no text field. Your speech is turned into text on this Mac.")
                         .font(.caption).foregroundStyle(.secondary)
                     if settings.voiceMode {
+                        Toggle("Interrupt by talking", isOn: $settings.interrupt)
+                        Text("Start talking while the orb reads an answer and it falls silent and listens. Saying “stop” or “wait” only silences it. Works best with headphones or at a normal volume.")
+                            .font(.caption).foregroundStyle(.secondary)
                         Toggle("Always listening", isOn: $settings.alwaysListen)
                         Text("The orb stays open and keeps listening until you close it, except while it talks. Anything it hears nearby is treated as a request and sent to your model.")
                             .font(.caption).foregroundStyle(.secondary)

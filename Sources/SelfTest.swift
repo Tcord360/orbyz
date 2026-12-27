@@ -16,6 +16,21 @@ enum SelfTest {
             case "render": render(to: a[1]); return true
             case "perms": // launch with `open` so macOS judges the app itself, not the terminal
                 try "accessibility=\(MacControl.canControl) screen=\(MacControl.canSee) version=\(Updater.version)".write(toFile: a[1], atomically: true, encoding: .utf8); return true
+            case "history":
+                let h = History(folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-history-\(getpid())"))
+                defer { try? FileManager.default.removeItem(at: h.folder) }
+                let ids = (0..<4).map { _ in UUID() }, fm = FileManager.default
+                for (i, id) in ids.enumerated() {
+                    h.save(Conversation(id: id, changed: Date(), lines: [.init(kind: "user", text: "Question \(i) " + String(repeating: "x", count: 1000))]))
+                    try fm.setAttributes([.modificationDate: Date().addingTimeInterval(-86400 * [1, 29, 31, 5][i])], ofItemAtPath: h.folder.appendingPathComponent(ids[i].uuidString + ".json").path)
+                }
+                h.tidy(); let month = Set(h.all().map(\.id)) == [ids[0], ids[1], ids[3]] // 31 days is gone
+                h.tidy(limit: 2500); let size = h.all().map(\.id) == [ids[0], ids[3]] // the oldest went first
+                let mode = try fm.attributesOfItem(atPath: h.folder.appendingPathComponent(ids[0].uuidString + ".json").path)[.posixPermissions] as? Int
+                let a = Agent(settings: AppSettings(loadKeys: false), history: h)
+                a.open(h.all()[0]); let reopened = a.log.count == 1 && a.log[0].kind == .user; a.newChat()
+                let ok = month && size && mode == 0o600 && reopened && a.log.isEmpty && h.all().count == 2
+                print(ok ? "PASS" : "FAIL", "history: 30 days \(month), size limit \(size), private \(mode == 0o600), reopened \(reopened)"); return ok
             case "keys":
                 let s = KeyStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-test-\(getpid())/k.json"))
                 defer { try? FileManager.default.removeItem(at: s.file.deletingLastPathComponent()) }
@@ -39,6 +54,20 @@ enum SelfTest {
                 do { _ = try await m.perform("open_app", ["app_name": "No Such App 123"]) } catch { missing = true }
                 let ok = opened && hidden && up() == nil && missing
                 print(ok ? "PASS" : "FAIL", "opened \(opened), hidden \(hidden), quit \(up() == nil), unknown app reported \(missing)"); return ok
+            case "memory": // what the local voice costs: before, loaded and used, given back
+                func mb() -> Int {
+                    var i = task_vm_info_data_t(), n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+                    _ = withUnsafeMutablePointer(to: &i) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+                    return Int(i.phys_footprint / 1_048_576)
+                }
+                func other() -> Int { guard let p = LocalTalker.helper else { return 0 }; var r = rusage_info_v4(); _ = withUnsafeMutablePointer(to: &r) { $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(p, RUSAGE_INFO_V4, $0) } }; return Int(r.ri_phys_footprint / 1_048_576) }
+                let before = mb(), t = LocalTalker(voice: 0, language: "")
+                var line = "before \(before) MB"
+                LocalTalker.warm(); try await Task.sleep(nanoseconds: 2_500_000_000); line += ", loaded \(mb()) + helper \(other())"
+                for _ in 0..<3 { _ = try await t.sound("The Eiffel Tower is about three hundred and thirty metres tall, and it was finished in 1889.") { false } }
+                line += ", used \(mb()) + helper \(other())"
+                LocalTalker.unload(); try await Task.sleep(nanoseconds: 1_000_000_000)
+                print(line + ", put away \(mb()) + helper \(other())"); return true
             case "speech": // <local|cloud url|download url> <folder for wav files>; ORBYZ_VOICE_DIR points at the voice
                 return try await speech(a)
             case "update": // <api url> <app to replace>: the same code as the button, against a test server
@@ -142,9 +171,7 @@ enum SelfTest {
         d.agent.pretend(.waiting, "", controlling: true); d.agent.approval = "Click “Send”\n“Send” may be hard to undo"; await wait(1.5); await shot("5-approval")
         d.agent.approval = nil; d.agent.pretend(.idle, "", controlling: false)
         d.state.answer = "Calculator is open."; await wait(1.5); await shot("6-answer")
-        d.agent.log.append(LogLine(kind: .user, text: "Earlier question"))
         d.openOrb(); await wait(1.5); await shot("7-back")
-        out += "new conversation: \(d.agent.log.last?.text == "New conversation"), earlier lines kept: \(d.agent.log.count > 1)\n"
         d.state.asked = "How tall is the Eiffel Tower?"; d.state.answer = "About 330 metres."; await wait(1.5); await shot("8-short")
         d.state.answer = Array(repeating: "The tower was finished in 1889 and has been repainted about twenty times since then.", count: 12).joined(separator: " "); await wait(1.5); await shot("9-long")
         try? out.write(toFile: dir + "/demo.txt", atomically: true, encoding: .utf8)
@@ -159,11 +186,13 @@ enum SelfTest {
         func note(_ s: String) { out += String(format: "%5.1f  ", Date().timeIntervalSince(t)) + s + "\n" }
         func watch(_ seconds: Double) async {
             var seen = d.agent.log.count, ear = d.voice.listening, phase = d.agent.phase
+            var raw = ""
             let end = Date().addingTimeInterval(seconds)
             while Date() < end {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 for l in d.agent.log.dropFirst(seen) where l.kind == .user { note("heard: \(l.text)") }
                 seen = d.agent.log.count
+                if d.voice.transcript != raw { raw = d.voice.transcript; note("  raw: \(raw)") }
                 if d.voice.listening != ear { ear.toggle(); note(ear ? "listening" : "not listening") }
                 if d.agent.phase != phase { phase = d.agent.phase; note("phase \(phase)") }
             }
@@ -171,7 +200,17 @@ enum SelfTest {
         d.settings.voiceMode = true; d.settings.alwaysListen = a[0] == "always"; d.settings.speechLanguage = a[1]
         d.voice.testAudio = try? AVAudioFile(forReading: URL(fileURLWithPath: a[3]))
         try? await Task.sleep(nanoseconds: 1_000_000_000)
-        d.openOrb()
+        if a[0] == "talkover" { // reads a[6] aloud while the recording plays
+            d.settings.interrupt = true; d.settings.alwaysListen = true; d.settings.voiceMode = false
+            d.openOrb(); d.settings.voiceMode = true; d.voice.testEcho = Float(a[7])!
+            if a.count > 8, a[8] == "local" { d.settings.voiceEngine = .local }
+            d.state.asked = "Test"; d.state.answer = a[6]; note("reading aloud"); d.answerAloud(a[6])
+            Task { @MainActor in
+                var was = false
+                while d.voice.speaking { if d.voice.player.paused != was { was.toggle(); note(was ? "paused to listen" : "carries on") }; try? await Task.sleep(nanoseconds: 20_000_000) }
+                note("silent")
+            }
+        } else { d.openOrb() }
         await watch(Double(a[2])!)
         note("open \(d.state.open), corner \(d.state.corner), error \(d.voice.error ?? "none")")
         if a[4] != "-" {
@@ -180,6 +219,7 @@ enum SelfTest {
             note("task starts"); d.agent.pretend(.acting, "Working…", controlling: true); d.controlStarted()
             await watch(14)
         }
+        if a.last == "trace" { out += d.voice.trace.joined(separator: "\n") }
         UserDefaults.standard.removePersistentDomain(forName: "local.deskhand.app.test")
         try? out.write(toFile: a[5], atomically: true, encoding: .utf8)
         exit(0)
@@ -223,6 +263,14 @@ enum SelfTest {
             let got = PauseCommand.interrupt(said)
             if got != want { ok = false }
             print(got == want ? "ok  " : "FAIL", "during a task “\(said)” ->", got.map { "\($0)" } ?? "ignored")
+        }
+        let answer = "The Eiffel Tower is about three hundred and thirty metres tall. It was finished in 1889. Would you like to know more?"
+        for (heard, want) in [("The Eiffel Tower is about 330 m tall", ""), ("the eyeful tower is about 330 meters tall it was finnished in", ""),
+                              ("The Eiffel Tower is about wait what about the Louvre", "wait what about the Louvre"), ("the Eiffel Tower stop", "stop"),
+                              ("open Safari please", "open Safari please"), ("", "")] {
+            let got = Barge(answer).user(heard)
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", "while talking, heard “\(heard)” -> user said “\(got)”")
         }
         for (old, new, want) in [("open the calculator", "and add", true), ("open the calculator", "open the calculators and", false), ("what is the whether in", "what is the weather", false), ("hello", "hi", false)] {
             let got = Voice.startedOver(old, new)
