@@ -39,6 +39,8 @@ enum SelfTest {
                 do { _ = try await m.perform("open_app", ["app_name": "No Such App 123"]) } catch { missing = true }
                 let ok = opened && hidden && up() == nil && missing
                 print(ok ? "PASS" : "FAIL", "opened \(opened), hidden \(hidden), quit \(up() == nil), unknown app reported \(missing)"); return ok
+            case "speech": // <local|cloud url|download url> <folder for wav files>; ORBYZ_VOICE_DIR points at the voice
+                return try await speech(a)
             case "update": // <api url> <app to replace>: the same code as the button, against a test server
                 let app = URL(fileURLWithPath: a[2])
                 let r = try await Updater.latest(api: a[1], repo: a.count > 3 ? a[3] : "test/test")
@@ -47,6 +49,40 @@ enum SelfTest {
             default: print("unknown test"); return false
             }
         } catch { print("FAIL: \(error.localizedDescription)"); return false }
+    }
+
+    static func speech(_ a: [String]) async throws -> Bool {
+        if a[1] == "download" {
+            let m = VoiceModel(); var last = 0.0
+            m.download(from: a[2])
+            while true {
+                try await Task.sleep(nanoseconds: 50_000_000)
+                switch m.state {
+                case .downloading(let p): last = p
+                case .ready: print("downloaded and installed, progress seen up to \(Int(last * 100))%"); return VoiceModel.installed
+                case .failed(let why): print("refused: \(why) installed: \(VoiceModel.installed)"); return false
+                default: break
+                }
+            }
+        }
+        let texts = [("en", "The Eiffel Tower is about three hundred and thirty metres tall. It was finished in 1889. Would you like to know more?"),
+                     ("nl", "De Eiffeltoren is ongeveer driehonderddertig meter hoog. Hij werd in 1889 voltooid. Wil je er meer over weten?")]
+        for (lang, text) in texts {
+            let t: Talker = a[1] == "local" ? LocalTalker(voice: lang == "en" ? 0 : 6, language: "") : CloudTalker(keys: ["bad-key", "test-key"], voice: "Kore", base: a[1])
+            let p = SpeechPlayer(), began = Date()
+            var all: [Float] = [], rate = 0.0
+            for piece in SpokenText.pieces(text) { let s = try await t.sound(piece) { false }; all += s.samples; rate = s.rate }
+            let made = Date().timeIntervalSince(began), long = Double(all.count) / rate
+            let f = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+            let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(all.count))!
+            b.frameLength = b.frameCapacity; all.withUnsafeBufferPointer { b.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count) }
+            try AVAudioFile(forWriting: URL(fileURLWithPath: a[2] + "/\(a[1] == "local" ? "local" : "cloud")-\(lang).wav"), settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16]).write(from: b)
+            let start = Date()
+            let problem: String? = await withCheckedContinuation { c in p.speak(SpokenText.pieces(text), with: t, volume: 0) { e, _ in c.resume(returning: e) } }
+            print(String(format: "%@: %.1f s of speech made in %.1f s; played silently, first sound after %.1f s, done after %.1f s%@", lang, long, made, p.firstSound ?? -1, Date().timeIntervalSince(start), problem.map { " FAIL " + $0 } ?? ""))
+            if problem != nil { return false }
+        }
+        return true
     }
 
     /// Draws the windows to PNG files, for checking the layout.
@@ -67,6 +103,12 @@ enum SelfTest {
         let up = Updater(), voice = Voice()
         shot("main", NSSize(width: 480, height: 540), MainView(agent: Agent(settings: settings), settings: settings, voice: voice, updater: up))
         shot("gemini", nil, SettingsView(settings: settings, updater: up, voice: voice))
+        for e in VoiceEngine.allCases {
+            let s = AppSettings(loadKeys: false, defaults: UserDefaults(suiteName: "local.deskhand.app.test")!), m = VoiceModel()
+            s.voiceEngine = e
+            shot("voice-\(e.rawValue)", NSSize(width: 480, height: 330), Form { VoiceSection(settings: s, voice: voice, model: m) }.formStyle(.grouped))
+        }
+        UserDefaults.standard.removePersistentDomain(forName: "local.deskhand.app.test")
         if let orb = OrbRenderer.make() {
             for (name, size, t, e) in [("orb", 660, Float(4), Float(0.3)), ("orb-lively", 660, 9, 1), ("orb-small", 80, 4, 0.6)] {
                 guard let (img, ms) = orb.still(size: size, at: t, energy: e) else { print("orb FAIL"); continue }
@@ -100,7 +142,11 @@ enum SelfTest {
         d.agent.pretend(.waiting, "", controlling: true); d.agent.approval = "Click “Send”\n“Send” may be hard to undo"; await wait(1.5); await shot("5-approval")
         d.agent.approval = nil; d.agent.pretend(.idle, "", controlling: false)
         d.state.answer = "Calculator is open."; await wait(1.5); await shot("6-answer")
+        d.agent.log.append(LogLine(kind: .user, text: "Earlier question"))
         d.openOrb(); await wait(1.5); await shot("7-back")
+        out += "new conversation: \(d.agent.log.last?.text == "New conversation"), earlier lines kept: \(d.agent.log.count > 1)\n"
+        d.state.asked = "How tall is the Eiffel Tower?"; d.state.answer = "About 330 metres."; await wait(1.5); await shot("8-short")
+        d.state.answer = Array(repeating: "The tower was finished in 1889 and has been repainted about twenty times since then.", count: 12).joined(separator: " "); await wait(1.5); await shot("9-long")
         try? out.write(toFile: dir + "/demo.txt", atomically: true, encoding: .utf8)
         exit(0)
     }

@@ -11,6 +11,11 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// How loud the user is, 0 to 1. The orb moves with it.
     @Published var level = 0.0
     @Published var speaking = false
+    /// Set by the app: which AI voice to use now, or nil for the Mac's own.
+    var talker: () -> Talker? = { nil }
+    /// Why the Mac's own voice was used instead of the chosen one.
+    @Published var speechNote: String?
+    let player = SpeechPlayer()
     /// The language the user talks in, such as "nl-NL". Empty means the Mac's own.
     var language = ""
     /// Tests play a recording instead of opening the microphone, and speak silently.
@@ -43,6 +48,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         hush()
         guard !text.isEmpty else { then?(); return }
         afterSpeech = then
+        let pieces = SpokenText.pieces(text)
+        if let t = talker(), !pieces.isEmpty {
+            speaking = true
+            player.speak(pieces, with: t, volume: testAudio == nil ? 1 : 0) { [weak self] problem, rest in
+                guard let self else { return }
+                self.speechNote = problem.map { $0 + " Using this Mac’s own voice." }
+                if problem != nil, !rest.isEmpty { self.sayWithMac(rest) } else { self.speaking = false; let next = self.afterSpeech; self.afterSpeech = nil; next?() }
+            }
+        } else { sayWithMac(SpokenText.clean(text)) }
+    }
+    private func sayWithMac(_ text: String) {
         let u = AVSpeechUtterance(string: text)
         u.voice = Self.voice(for: text, else: language)
         if testAudio != nil { u.volume = 0 }
@@ -57,7 +73,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         }
     }
     private var utterance: AVSpeechUtterance?
-    func hush() { afterSpeech = nil; utterance = nil; speaking = false; speaker.stopSpeaking(at: .immediate) }
+    func hush() { afterSpeech = nil; utterance = nil; speaking = false; player.stop(); speaker.stopSpeaking(at: .immediate) }
 
     private func spoken(_ u: AVSpeechUtterance) {
         guard utterance === u else { return }

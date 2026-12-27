@@ -112,6 +112,7 @@ struct SettingsView: View {
     @ObservedObject var updater: Updater
     let voice: Voice
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var voiceModel = VoiceModel()
     @State private var newKey = ""
     @State private var keyError: String?
     @State private var localModels: [String] = []
@@ -144,6 +145,8 @@ struct SettingsView: View {
                         }
                     }
                 }
+
+                VoiceSection(settings: settings, voice: voice, model: voiceModel)
 
                 Section("Control") {
                     Toggle("Ask before every step", isOn: $settings.askEveryStep)

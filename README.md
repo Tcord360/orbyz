@@ -25,6 +25,8 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 - Turn on "Always listening" as well to keep the microphone on until you close the orb. It pauses only while the orb talks. During a task you can say "pause" or "stop". Anything it hears nearby is treated as a request and sent to your model, so close the orb when you are done.
 
 ## Staying in control
+- Each time you open the orb, a new conversation starts. Earlier ones stay readable in the chat window.
+- Under Settings → Voice, choose who reads answers aloud: this Mac's voice, an AI voice on this Mac (one 122 MB download, works offline, 31 languages) or an AI voice from Google with your Gemini key.
 - Press **Esc twice** to stop. Move the mouse to pause, then say "continue" (or "stop"), or click the button. The microphone is on only while the orb is listening or a task is paused, unless you turn on Always listening.
 - It asks before steps that look risky: sending, buying, deleting, changing system settings, using a terminal or a password manager. The check reads button names, so it can miss some. "Ask before every step" is the strictest setting.
 - It does not type into password fields that macOS marks as such.
@@ -44,3 +46,7 @@ Tests: `/Applications/Orbyz.app/Contents/MacOS/Orbyz --selftest rules`, or `gemi
 
 ## Release a new version
 Change `VERSION`, commit, then run `./release.sh`. It needs the signing certificate and GitHub's `gh` tool. Installed copies only accept updates signed with the same certificate. Back it up: in Keychain Access, export "Orbyz Signing" with its private key as a .p12 file, and never put that file in this repo.
+
+## Built with
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) and [ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) run the local voice. `build.sh` downloads them once and checks them.
+- [Supertonic 3](https://github.com/supertone-inc/supertonic) by Supertone Inc. is the local voice. The app downloads it only when you ask.

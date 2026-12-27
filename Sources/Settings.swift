@@ -15,6 +15,9 @@ final class AppSettings: ObservableObject {
     /// With voiceMode: the microphone stays on for as long as the orb is open.
     @Published var alwaysListen: Bool { didSet { d.set(alwaysListen, forKey: "alwaysListen") } }
     @Published var speechLanguage: String { didSet { d.set(speechLanguage, forKey: "speechLanguage") } }
+    @Published var voiceEngine: VoiceEngine { didSet { d.set(voiceEngine.rawValue, forKey: "voiceEngine") } }
+    @Published var localVoice: Int { didSet { d.set(localVoice, forKey: "localVoice") } }
+    @Published var cloudVoice: String { didSet { d.set(cloudVoice, forKey: "cloudVoice") } }
     @Published var showSettings = false // not saved
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var shortcut: Shortcut { didSet { d.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") } }
@@ -31,10 +34,21 @@ final class AppSettings: ObservableObject {
         askEveryStep = d.bool(forKey: "askEveryStep")
         voiceMode = d.bool(forKey: "voiceMode")
         alwaysListen = d.bool(forKey: "alwaysListen")
+        voiceEngine = d.string(forKey: "voiceEngine").flatMap(VoiceEngine.init) ?? .mac
+        localVoice = min(max(d.integer(forKey: "localVoice"), 0), LocalTalker.voices.count - 1)
+        cloudVoice = d.string(forKey: "cloudVoice") ?? "Kore"
         speechLanguage = d.string(forKey: "speechLanguage") ?? ""
         speakReplies = d.bool(forKey: "speakReplies")
         shortcut = d.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
         keys = loadKeys ? KeyStore().loadOrMigrate() : []
+    }
+
+    var talker: Talker? {
+        switch voiceEngine {
+        case .mac: return nil
+        case .local: return VoiceModel.installed ? LocalTalker(voice: localVoice, language: speechLanguage) : nil
+        case .cloud: return CloudTalker(keys: keys, voice: cloudVoice)
+        }
     }
 
     /// Returns an error message if saving failed.

@@ -35,7 +35,14 @@ final class Agent: ObservableObject {
     init(settings: AppSettings) { self.settings = settings }
     var running: Bool { phase != .idle }
 
-    func newChat() { guard !running else { return }; log = [] }
+    func newChat() { guard !running else { return }; log = []; fresh = 0 }
+    private var fresh = 0 // the conversation started here; earlier lines stay readable but are not sent along
+    /// A new conversation that keeps the old one in the chat window.
+    func startFresh() {
+        guard !running else { return }
+        if let l = log.last, l.kind != .step || l.text != "New conversation" { log.append(LogLine(kind: .step, text: "New conversation")) }
+        fresh = log.count
+    }
 
     func run(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -61,7 +68,7 @@ final class Agent: ObservableObject {
 
     /// Recent turns as text, so a question and a task can follow on from each other.
     private func withHistory(_ text: String) -> String {
-        let turns = log.filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
+        let turns = log[min(fresh, log.count)...].filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
             .map { ($0.kind == .user ? "User: " : "You: ") + $0.text.prefix(1500) }
         return turns.isEmpty ? text : "[Earlier in this conversation]\n" + turns.joined(separator: "\n") + "\n\n[New message]\n" + text
     }

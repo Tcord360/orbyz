@@ -35,7 +35,7 @@ struct OrbCard: View {
 
     private var answered: Bool { !state.answer.isEmpty }
     private var canType: Bool { !settings.voiceMode || voice.error != nil }
-    private var orbSize: CGFloat { state.corner ? 58 : answered ? 130 : 330 }
+    private var orbSize: CGFloat { state.corner ? 84 : 330 }
     private var spring: Animation? { calm ? nil : .spring(duration: 0.65, bounce: 0.14) }
     private var energy: Double {
         if calm { return 0 }
@@ -107,7 +107,7 @@ struct OrbCard: View {
         .frame(width: orbSize, height: orbSize)
         .contentShape(Circle())
         .onTapGesture(perform: act.talk)
-        .padding(.top, state.corner ? 0 : answered ? 14 : 6)
+        .padding(.top, state.corner ? 0 : 6)
         .accessibilityElement().accessibilityLabel(voice.listening ? "Stop listening" : "Talk").accessibilityAddTraits(.isButton)
         .accessibilityAction { act.talk() }
     }
@@ -181,8 +181,9 @@ struct OrbCard: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeight = $0 }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(height: min(max(answerHeight, 20), state.corner ? 200 : 300))
+                    .frame(height: min(max(answerHeight, 20), state.corner ? 200 : 170))
                 }
+                if let n = voice.speechNote { Text(n).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 HStack(alignment: .top) {
                     input(answered ? "Ask a follow-up" : "Ask or give a task")
                     if state.corner, !answered { Spacer(minLength: 4); corners }

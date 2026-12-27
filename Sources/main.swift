@@ -47,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self.window.subtitle = self.settings.brainName
         }.store(in: &bag)
 
+        voice.talker = { [weak self] in self?.settings.talker }
         settings.$speechLanguage.sink { [weak self] in self?.voice.language = $0 }.store(in: &bag)
         settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
         makePanel()
@@ -125,7 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func openOrb() {
         let glide = state.open && state.corner
-        if !agent.running { state.text = ""; state.answer = "" }
+        if !agent.running { state.text = ""; state.answer = ""; agent.startFresh() }
+        if settings.voiceEngine == .local, settings.voiceMode || settings.speakReplies { LocalTalker.warm() }
         let mouse = NSEvent.mouseLocation
         let f = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
         let target = NSRect(x: f.midX - OrbCard.window.width / 2, y: f.maxY - f.height * 0.08 - OrbCard.window.height, width: OrbCard.window.width, height: OrbCard.window.height)

@@ -8,10 +8,11 @@ APP=Orbyz.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp AppIcon.icns "$APP/Contents/Resources/" # drawn by icon.sh
+./engine/fetch.sh
 OBJ=$(mktemp -d); trap 'rm -rf "$OBJ"' EXIT
 # This Mac's processor by default. release.sh builds for both kinds.
 for a in ${ARCHS:-$(uname -m)}; do
-  xcrun swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -target "$a-apple-macosx14.0" Sources/*.swift -o "$OBJ/$a"
+  xcrun swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -target "$a-apple-macosx14.0" -import-objc-header engine/bridge.h Sources/*.swift -o "$OBJ/$a"
 done
 lipo -create "$OBJ"/* -output "$APP/Contents/MacOS/Orbyz"
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -36,5 +37,6 @@ PLIST
 # A fixed local certificate lets macOS keep the app's permissions between builds.
 ID=$(security find-identity -p codesigning | awk '/"Orbyz Signing"/ {print $2; exit}')
 [ -n "${UNSIGNED:-}" ] && ID= # for quick test builds
-codesign --force --sign "${ID:--}" "$APP"
+mkdir -p "$APP/Contents/Frameworks"; cp .engine/*.dylib "$APP/Contents/Frameworks/"
+codesign --force --sign "${ID:--}" "$APP"/Contents/Frameworks/*.dylib "$APP"
 echo "Built $PWD/$APP"
