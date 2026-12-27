@@ -1,3 +1,5 @@
+<img src="icon.png" width="128" alt="">
+
 # Orbyz
 
 A Mac assistant that sees your screen and uses the mouse and keyboard, with your own Gemini key or a local model.

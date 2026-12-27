@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         makePanel()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "Orbyz")
+        statusItem.button?.image = Icons.menuBar()
         statusItem.menu = makeStatusMenu()
 
         agent.onControl = { [weak self] in self?.controlStarted() }

@@ -6,7 +6,8 @@ APP=Orbyz.app
 # Use Xcode for this build only; the system-wide setting is left alone.
 [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp AppIcon.icns "$APP/Contents/Resources/" # drawn by icon.sh
 OBJ=$(mktemp -d); trap 'rm -rf "$OBJ"' EXIT
 # This Mac's processor by default. release.sh builds for both kinds.
 for a in ${ARCHS:-$(uname -m)}; do
@@ -20,6 +21,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleIdentifier</key><string>local.deskhand.app</string>
 <key>CFBundleName</key><string>Orbyz</string>
 <key>CFBundleExecutable</key><string>Orbyz</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
 <key>CFBundleVersion</key><string>$(cat VERSION)</string>

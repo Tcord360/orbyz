@@ -4,13 +4,15 @@ import SwiftUI
 /// A sphere of glowing dots, drawn on the GPU.
 final class OrbRenderer: NSObject, MTKViewDelegate {
     static let particles = 20000
-    struct Uniforms { var time: Float, energy: Float, pixels: Float, count: Float }
+    struct Uniforms { var time: Float, energy: Float, pixels: Float, count: Float, mono: Float, weight: Float }
 
     let device: MTLDevice
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     /// 0 is calm, 1 is lively. Eased every frame, so changes never jump.
     var targetEnergy: Float = 0.3
+    /// Black and white, bolder dots and a set number of them: used for the logo.
+    var mono: Float = 0, weight: Float = 1, fixedCount: Int?
     private var energy: Float = 0, time: Float = 0
     private var last = CACurrentMediaTime()
 
@@ -48,8 +50,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     }
 
     func encode(_ cb: MTLCommandBuffer, _ pass: MTLRenderPassDescriptor, pixels: Float) {
-        let n = Int(min(Float(Self.particles), max(1200, pixels * pixels * 0.045)))
-        var u = Uniforms(time: time, energy: energy, pixels: pixels, count: Float(n))
+        let n = fixedCount ?? Int(min(Float(Self.particles), max(1200, pixels * pixels * 0.045)))
+        var u = Uniforms(time: time, energy: energy, pixels: pixels, count: Float(n), mono: mono, weight: weight)
         guard let e = cb.makeRenderCommandEncoder(descriptor: pass) else { return }
         e.setRenderPipelineState(pipeline)
         e.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 0)
@@ -82,7 +84,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
     private static let shader = """
     #include <metal_stdlib>
     using namespace metal;
-    struct U { float time, energy, pixels, count; };
+    struct U { float time, energy, pixels, count, mono, weight; };
     struct V { float4 pos [[position]]; float size [[point_size]]; float3 color; float alpha; };
 
     static float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
@@ -130,6 +132,8 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
             col = float3(0.85, 0.93, 1); size *= 1.9;
             bright = 0.55 + 0.45 * sin(u.time * 2.5 + h2 * 40);
         }
+        col = mix(col, float3(1), u.mono);
+        size *= u.weight;
         V o;
         float persp = 1 / (1 - w.z * 0.12);
         o.pos = float4(w.xy * persp, 0, 1);

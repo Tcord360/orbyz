@@ -24,6 +24,7 @@ enum SelfTest {
                 print(ok ? "PASS" : "FAIL", "key file, mode", String(mode, radix: 8)); return ok
             case "chat-gemini": return try await chat(GeminiBrain(keys: ["test-key"], model: "gemini-helium", thinking: "low", base: a[1]))
             case "chat-local": return try await chat(LocalBrain(base: a[1], model: a[2], fast: true))
+            case "icons": try Icons.sheet(to: a[1] + "/icons.png"); try Icons.write(iconset: a[1] + "/AppIcon.iconset"); return true
             case "direct": // opens, hides and quits Calculator for real
                 let m = MacControl()
                 func up() -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").first }
