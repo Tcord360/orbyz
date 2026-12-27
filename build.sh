@@ -33,5 +33,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 # A fixed local certificate lets macOS keep the app's permissions between builds.
 ID=$(security find-identity -p codesigning | awk '/"Orbyz Signing"/ {print $2; exit}')
+[ -n "${UNSIGNED:-}" ] && ID= # for quick test builds
 codesign --force --sign "${ID:--}" "$APP"
 echo "Built $PWD/$APP"

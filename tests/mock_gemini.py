@@ -38,10 +38,11 @@ class H(BaseHTTPRequestHandler):
         b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         key = self.headers["x-goog-api-key"]; tried.append(key)
         if key != "test-key": return self.out(429, {"error": {"code": 429, "message": "quota"}})
-        if b["tools"][0].get("name") == "use_computer":  # plain chat
+        if b["tools"][-1].get("name") == "use_computer":  # plain chat
             text = json.dumps(b["input"])
-            if "image" in text or len(b["tools"]) != 1 or b["store"] is not False: return self.out(400, {"error": {"message": "chat must not send images"}})
-            step = {"type": "function_call", "id": "u", "name": "use_computer", "arguments": {"task": "x"}} if "Open" in text else {"type": "model_output", "content": [{"type": "text", "text": "Paris."}]}
+            if "image" in text or len(b["tools"]) != 5 or b["store"] is not False: return self.out(400, {"error": {"message": "chat must not send images"}})
+            pick = next((t for w, t in (("Safari", "open_app"), ("YouTube", "open_url"), ("Claude", "hide_app"), ("wikipedia", "open_url"), ("Calculator", "use_computer"), ("Notes", "use_computer")) if w in text), None)
+            step = {"type": "function_call", "id": "u", "name": pick, "arguments": {}} if pick else {"type": "model_output", "content": [{"type": "text", "text": "Paris."}]}
             return self.out(200, {"status": "completed", "steps": [step]})
         try: n = check(b, self.headers)
         except AssertionError as e:

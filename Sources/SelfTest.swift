@@ -24,9 +24,22 @@ enum SelfTest {
                 print(ok ? "PASS" : "FAIL", "key file, mode", String(mode, radix: 8)); return ok
             case "chat-gemini": return try await chat(GeminiBrain(keys: ["test-key"], model: "gemini-helium", thinking: "low", base: a[1]))
             case "chat-local": return try await chat(LocalBrain(base: a[1], model: a[2], fast: true))
+            case "direct": // opens, hides and quits Calculator for real
+                let m = MacControl()
+                func up() -> NSRunningApplication? { NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.calculator").first }
+                guard up() == nil else { print("skipped: Calculator is already open"); return true }
+                _ = try await m.perform("open_app", ["app_name": "Calculator"]); try await Task.sleep(nanoseconds: 2_000_000_000)
+                let opened = up() != nil
+                _ = try await m.perform("hide_app", ["app_name": "Calculator"]); try await Task.sleep(nanoseconds: 700_000_000)
+                let hidden = up()?.isHidden == true
+                _ = try await m.perform("quit_app", ["app_name": "Calculator"]); try await Task.sleep(nanoseconds: 1_500_000_000)
+                var missing = false
+                do { _ = try await m.perform("open_app", ["app_name": "No Such App 123"]) } catch { missing = true }
+                let ok = opened && hidden && up() == nil && missing
+                print(ok ? "PASS" : "FAIL", "opened \(opened), hidden \(hidden), quit \(up() == nil), unknown app reported \(missing)"); return ok
             case "update": // <api url> <app to replace>: the same code as the button, against a test server
                 let app = URL(fileURLWithPath: a[2])
-                let r = try await Updater.latest(api: a[1], repo: "test/test")
+                let r = try await Updater.latest(api: a[1], repo: a.count > 3 ? a[3] : "test/test")
                 try await Updater.install(r, over: app, current: Updater.version)
                 print("installed", NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] ?? "?"); return true
             default: print("unknown test"); return false
@@ -129,10 +142,14 @@ enum SelfTest {
     /// Questions must be answered in words, tasks must ask for the Mac.
     static func chat(_ b: Brain) async throws -> Bool {
         var ok = true
-        for (text, mac) in [("What is the capital of France?", false), ("Open Calculator and work out 18% of 240", true)] {
-            let t = Date(), r = try await b.chat(text), used = r.calls.contains { $0.name == "use_computer" }
-            if used != mac { ok = false }
-            print(used == mac ? "ok  " : "FAIL", text, "->", used ? "uses the Mac: \(r.calls[0].args)" : r.text, "(\(Int(Date().timeIntervalSince(t)))s)")
+        for (text, want) in [("What is the capital of France?", "words"), ("Open Safari", "open_app"), ("Search YouTube for lo-fi music", "open_url"),
+                             ("Minimize Claude", "hide_app"), ("In Calculator, work out 18% of 240", "use_computer"),
+                             ("Open Notes and write a packing list for Rome", "use_computer"), ("Go to wikipedia.org", "open_url")] {
+            let t = Date(), r = try await b.chat(text), names = r.calls.map(\.name)
+            let left = r.calls.contains { !Agent.isNothing($0.args["remaining_task"] as? String ?? "") }
+            let got = names.contains("use_computer") || left ? "use_computer" : names.first ?? "words"
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", text, "->", names.isEmpty ? r.text : r.calls.map { "\($0.name) \($0.args)" }.joined(separator: " + "), "(\(Int(Date().timeIntervalSince(t)))s)")
         }
         return ok
     }

@@ -39,7 +39,8 @@ func chatRules() -> String { """
 You are Orbyz, a friendly assistant on the user's Mac. Your answers may be read aloud: be brief and natural, and avoid lists, tables and markdown unless asked.
 
 - Answer questions, conversation, writing, maths and advice yourself, directly. Do not use the computer for these.
-- Call use_computer only when the user wants something done on their Mac (open, click, type, change, find a file, play, send, book) or asks about what is on their screen.
+- To open, quit or hide an app, or open a website or web search, call open_app, quit_app, hide_app or open_url. These are instant. If that is all the user wants, call nothing else. "Minimise" or "close" an app usually means hide_app; use quit_app only when they say quit.
+- Call use_computer only when the task needs clicking, typing or reading inside an app, or the user asks about what is on their screen. It is slow and costly. When a task starts with opening something, call open_app or open_url together with use_computer.
 - You cannot browse from here. If an answer needs live information such as weather, news or prices, say what you know and offer to look it up on their Mac. Do not open it unasked.
 - Now: \(Date().formatted(date: .complete, time: .shortened)).
 """ }
@@ -47,6 +48,18 @@ You are Orbyz, a friendly assistant on the user's Mac. Your answers may be read 
 private let useComputer: (String, String, [String: Any]) = (
     "use_computer", "Take control of the Mac's screen, mouse and keyboard to do a task for the user, or look at the screen.",
     object(["task": ["type": "string", "description": "The full task, including details from earlier in the conversation."]], ["task"]))
+
+/// Done with one system call each: no screenshots, no mouse, no extra model steps.
+let directTools: Set<String> = ["open_app", "open_url", "quit_app", "hide_app"]
+private let remaining: [String: Any] = ["type": "string", "description":
+    "What the user still wants done after it is open, such as calculating, typing, playing or clicking something. Empty if opening it was all they asked."]
+private let chatTools: [(String, String, [String: Any])] = [
+    ("open_app", "Open or switch to a Mac app, by its full name.", object(["app_name": string, "remaining_task": remaining], ["app_name", "remaining_task"])),
+    ("open_url", "Open a web address in the default browser. For a search, use the site's search address.", object(["url": string, "remaining_task": remaining], ["url", "remaining_task"])),
+    ("quit_app", "Quit an app normally. It can still ask to save.", object(["app_name": string], ["app_name"])),
+    ("hide_app", "Hide an app's windows.", object(["app_name": string], ["app_name"])),
+    useComputer,
+]
 
 private func object(_ props: [String: Any], _ required: [String]) -> [String: Any] {
     ["type": "object", "properties": props, "required": required]
@@ -92,7 +105,7 @@ final class GeminiBrain: Brain {
         var body: [String: Any] = [
             "model": model, "store": false, "system_instruction": chatRules(),
             "input": [["type": "user_input", "content": [["type": "text", "text": text]]]],
-            "tools": [["type": "function", "name": useComputer.0, "description": useComputer.1, "parameters": useComputer.2]]]
+            "tools": chatTools.map { ["type": "function", "name": $0.0, "description": $0.1, "parameters": $0.2] }]
         if thinking != "default" { body["generation_config"] = ["thinking_level": thinking] }
         return try parse(try await post(body)).0
     }
@@ -241,7 +254,7 @@ final class LocalBrain: Brain {
 
     func chat(_ text: String) async throws -> Reply {
         try await complete([["role": "system", "content": chatRules()], ["role": "user", "content": text]],
-                           tools: [["type": "function", "function": ["name": useComputer.0, "description": useComputer.1, "parameters": useComputer.2]]]).0
+                           tools: chatTools.map { ["type": "function", "function": ["name": $0.0, "description": $0.1, "parameters": $0.2]] }).0
     }
 
     func ask(_ text: String, _ o: Observation) async throws -> Reply {

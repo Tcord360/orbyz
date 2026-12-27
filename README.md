@@ -17,6 +17,7 @@ To update, open Settings → Updates → Check for updates. Your settings and ke
 Press Control-Option-Space anywhere to open the orb; change the shortcut in Settings. The menu bar icon has Settings and Check for Updates.
 
 - Ask a question and it answers without looking at or touching your Mac.
+- Ask it to open, hide or quit an app, or open a website, and it does so instantly without looking at your screen.
 - Give it a task and the orb glides to the corner while it works. Drag it wherever you like.
 - Turn on "Talk instead of typing" in Settings to have it listen as soon as it opens.
 

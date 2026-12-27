@@ -196,7 +196,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             state.failed = last?.kind == .error
             state.answer = text
             panel.wantsKeyboard = true // available again, but not taken: the user may be typing elsewhere
+            if agent.wasDirect, !state.failed {
+                // The app that just opened gets the keyboard, and the orb leaves by itself.
+                releaseKeyboard()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
+                    if state.answer == text, !agent.running, !voice.listening { closeOrb() }
+                }
+                return
+            }
             if settings.voiceMode || settings.speakReplies { voice.say(text) }
+        } else if agent.wasDirect, last?.kind != .error {
+            return // do not jump in front of the app that just opened
         } else {
             closeOrb(); show()
             if settings.speakReplies { voice.say(text) }

@@ -253,6 +253,8 @@ final class MacControl {
         case "take_screenshot": break
         case "open_app": try openApp(str("app_name"))
         case "open_url": try openURL(str("url"))
+        case "quit_app": try running(str("app_name")).terminate()
+        case "hide_app": try running(str("app_name")).hide()
         default: throw ControlError("Unknown action '\(name)'")
         }
         return "done"
@@ -394,6 +396,14 @@ final class MacControl {
             }
         }
         return map
+    }
+
+    private func running(_ name: String) throws -> NSRunningApplication {
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let n = name.lowercased().replacingOccurrences(of: ".app", with: "")
+        guard let app = apps.first(where: { $0.localizedName?.lowercased() == n }) ?? apps.first(where: { $0.localizedName?.lowercased().contains(n) == true })
+        else { throw ControlError("\(name) isn’t open") }
+        return app
     }
 
     private func openApp(_ name: String) throws {

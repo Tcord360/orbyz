@@ -24,6 +24,8 @@ final class Agent: ObservableObject {
     var clickThrough: (Bool) -> Void = { _ in }
 
     @Published private(set) var controlling = false
+    /// The last request was finished with direct commands, such as opening an app.
+    private(set) var wasDirect = false
     private var task: Task<Void, Never>?
     private var approvalWait: CheckedContinuation<Bool, Never>?
     private var questionWait: CheckedContinuation<String?, Never>?
@@ -39,6 +41,7 @@ final class Agent: ObservableObject {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !text.isEmpty else { return }
         let prompt = withHistory(text)
+        wasDirect = false
         log.append(LogLine(kind: .user, text: text))
         phase = .thinking; status = "Thinking…"
         task = Task {
@@ -66,7 +69,21 @@ final class Agent: ObservableObject {
     private func respond(_ prompt: String) async throws -> String {
         let brain = settings.makeBrain()
         let reply = try await brain.chat(prompt)
-        guard let call = reply.calls.first(where: { $0.name == "use_computer" }) else {
+        try Task.checkCancellation()
+        let direct = reply.calls.filter { directTools.contains($0.name) }
+        var did: [String] = []
+        for c in direct {
+            let what = Agent.describe(c, nil)
+            _ = try await mac.perform(c.name, c.args)
+            did.append(what)
+        }
+        let left = direct.compactMap { $0.args["remaining_task"] as? String }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !Agent.isNothing($0) }
+        let asked = reply.calls.first { $0.name == "use_computer" }?.args["task"] as? String
+        guard let task = asked ?? left ?? (reply.calls.contains { $0.name == "use_computer" } ? "" : nil) else {
+            if !did.isEmpty {
+                wasDirect = true
+                return reply.text.isEmpty ? did.joined(separator: ", then ") : reply.text
+            }
             if reply.text.isEmpty { throw ControlError("The model gave no answer. Try again.") }
             return reply.text
         }
@@ -77,8 +94,8 @@ final class Agent: ObservableObject {
         controlling = true; status = "Looking at the screen…"
         ignoreMouseUntil = Date().addingTimeInterval(2)
         onControl()
-        let task = call.args["task"] as? String ?? ""
-        return try await loop(prompt + (task.isEmpty ? "" : "\n\n[Your task now]\n" + task), brain)
+        return try await loop(prompt + (task.isEmpty ? "" : "\n\n[Your task now]\n" + task)
+            + (did.isEmpty ? "" : "\n\n[Already done: \(did.joined(separator: ", "))]"), brain)
     }
 
     private func loop(_ text: String, _ brain: Brain) async throws -> String {
@@ -183,9 +200,16 @@ final class Agent: ObservableObject {
         case "scroll": return "Scroll \(s("direction"))"
         case "drag_and_drop": return "Drag onto\(on.isEmpty ? " another spot" : on)"
         case "open_app": return "Open \(s("app_name"))"
-        case "open_url": return "Open \(s("url"))"
+        case "open_url": return "Open \(URL(string: s("url"))?.host ?? s("url"))"
+        case "quit_app": return "Quit \(s("app_name"))"
+        case "hide_app": return "Hide \(s("app_name"))"
         default: return c.name.replacingOccurrences(of: "_", with: " ").capitalized + on
         }
+    }
+
+    /// Small models write "none" where they should leave the field empty.
+    static func isNothing(_ s: String) -> Bool {
+        ["", "none", "nothing", "n/a", "na", "null", "empty", "-", "\"\"", "no", "none."].contains(s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
     /// For the demo in SelfTest only.
