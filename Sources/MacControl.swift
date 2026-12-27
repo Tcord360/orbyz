@@ -47,14 +47,44 @@ final class MacControl {
 
     // MARK: Seeing
 
-    func screenshot(maxWidth: Int, png: Bool) async throws -> Data {
+    /// Picks the screen with the front window.
+    func aim() async throws -> SCContentFilter {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let wanted = displayOfFrontWindow()
         guard let display = content.displays.first(where: { $0.displayID == wanted }) ?? content.displays.first
         else { throw ControlError("No display found") }
         bounds = CGDisplayBounds(display.displayID)
-        let me = content.applications.filter { $0.processID == getpid() }
-        let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+        return SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == getpid() }, exceptingWindows: [])
+    }
+
+    /// Goes on as soon as the screen stops changing, instead of always waiting the same time.
+    func settle(after action: String) async throws {
+        if ["wait", "take_screenshot", "ask_user"].contains(action) { return }
+        let opens = action.hasPrefix("open_"), start = Date()
+        try await pause(opens ? 0.5 : 0.25)
+        guard let filter = try? await aim() else { return try await pause(0.4) }
+        var before = await thumbnail(filter)
+        while Date().timeIntervalSince(start) < (opens ? 1.4 : 0.65) {
+            try await pause(0.1)
+            let now = await thumbnail(filter)
+            if let a = before, let b = now, Self.same(a, b) { return }
+            before = now
+        }
+    }
+    /// A blinking cursor, a clock or a small animation does not count as change.
+    private static func same(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count, !a.isEmpty else { return false }
+        var different = 0, seen = 0
+        for i in stride(from: 1, to: a.count, by: 4) { seen += 1; if abs(Int(a[i]) - Int(b[i])) > 24 { different += 1 } }
+        return different * 100 < seen
+    }
+    private func thumbnail(_ filter: SCContentFilter) async -> Data? {
+        let cfg = SCStreamConfiguration()
+        cfg.width = 320; cfg.height = 200; cfg.showsCursor = false
+        return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg))?.dataProvider?.data as Data?
+    }
+
+    func screenshot(_ filter: SCContentFilter, maxWidth: Int, png: Bool) async throws -> Data {
         let cfg = SCStreamConfiguration()
         let scale = min(1, Double(maxWidth) / bounds.width)
         cfg.width = Int(bounds.width * scale)

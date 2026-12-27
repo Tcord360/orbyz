@@ -121,7 +121,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     /// Listens for one request, which ends after a short silence. When nothing is said, `done` gets "", or with `forever` it keeps waiting.
     /// With `over`, it listens while Orbyz reads that text aloud, and falls silent once the user talks.
-    func hear(silence: Double = 1.5, giveUp: Double = 9, forever: Bool = false, over text: String? = nil, done: @escaping (String) -> Void) {
+    func hear(giveUp: Double = 9, forever: Bool = false, over text: String? = nil, done: @escaping (String) -> Void) {
         start(hushing: text == nil) { [weak self] in
             self?.over = text.map(Barge.init)
             var began = Date(), waiting = text != nil, pausedAt = Date()
@@ -164,6 +164,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                     }
                     let text = self.said.trimmingCharacters(in: .whitespacesAndNewlines)
                     // Text arrives a little late, so someone who is still making sound is not finished. Steady noise cannot hold it up for long.
+                    let silence = Voice.patience(text)
                     let still = Date().timeIntervalSince(self.changed), hush = Date().timeIntervalSince(self.sound)
                     if !text.isEmpty, !self.listening || (still > silence && hush > silence) || still > silence + 3 {
                         // "Stop" or "wait" only silences it.
@@ -180,6 +181,14 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 }
             }
         }
+    }
+
+    /// How long a silence means that the sentence is over: shorter once it sounds complete.
+    static func patience(_ text: String) -> Double {
+        let w = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let open: Set<Substring> = ["and", "or", "but", "the", "a", "an", "to", "of", "in", "on", "with", "for", "is", "about", "um", "uh",
+                                    "en", "of", "maar", "de", "het", "een", "naar", "van", "met", "voor", "op", "dat", "die", "om", "te", "eh"]
+        return w.count >= 3 && !open.contains(w.last!) ? 1.0 : 1.5
     }
 
     /// Keeps listening for a command. `handle` returns true once it recognised one.

@@ -26,6 +26,7 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 
 ## Staying in control
 - Each time you open the orb, a new conversation starts. Earlier ones are under History (the clock) in the chat window. They stay on your Mac as text for 30 days, 5 GB at most.
+- "Open Safari", "quit Notes" or "go to wikipedia.org" is done at once, without asking the AI.
 - Turn on "Interrupt by talking" in Settings to talk through an answer. Say "stop" to only silence it.
 - Under Settings → Voice, choose who reads answers aloud: this Mac's voice, an AI voice on this Mac (one 122 MB download, works offline, 31 languages) or an AI voice from Google with your Gemini key.
 - Press **Esc twice** to stop. Move the mouse to pause, then say "continue" (or "stop"), or click the button. The microphone is on only while the orb is listening or a task is paused, unless you turn on Always listening.

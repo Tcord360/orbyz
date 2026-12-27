@@ -58,14 +58,14 @@ final class Agent: ObservableObject {
     func run(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !text.isEmpty else { return }
-        let prompt = withHistory(text)
+        let prompt = withHistory(text), quick = Quick.parse(text, apps: Quick.apps())
         wasDirect = false
         log.append(LogLine(kind: .user, text: text))
         save()
         phase = .thinking; status = "Thinking…"
         task = Task {
             var last = ""
-            do { last = try await respond(prompt); log.append(LogLine(kind: .assistant, text: last)) }
+            do { last = try await quick != nil ? doNow(quick!) : respond(prompt); log.append(LogLine(kind: .assistant, text: last)) }
             catch {
                 let stopped = Task.isCancelled || error is CancellationError
                 last = stopped ? "Stopped." : error.localizedDescription
@@ -81,9 +81,15 @@ final class Agent: ObservableObject {
 
     /// Recent turns as text, so a question and a task can follow on from each other.
     private func withHistory(_ text: String) -> String {
-        let turns = log.filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
-            .map { ($0.kind == .user ? "User: " : "You: ") + $0.text.prefix(1500) }
+        let recent = log.filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
+        let turns = recent.enumerated().map { ($1.kind == .user ? "User: " : "You: ") + $1.text.prefix(recent.count - $0 <= 4 ? 1500 : 300) }
         return turns.isEmpty ? text : "[Earlier in this conversation]\n" + turns.joined(separator: "\n") + "\n\n[New message]\n" + text
+    }
+
+    private func doNow(_ c: ToolCall) async throws -> String {
+        _ = try await mac.perform(c.name, c.args)
+        wasDirect = true
+        return Agent.describe(c, nil)
     }
 
     private func respond(_ prompt: String) async throws -> String {
@@ -119,7 +125,7 @@ final class Agent: ObservableObject {
     }
 
     private func loop(_ text: String, _ brain: Brain) async throws -> String {
-        try await Task.sleep(nanoseconds: 700_000_000) // let the previous app come forward
+        try await mac.settle(after: "open_app") // let the previous app come forward
         var reply = try await brain.ask(text, observe(brain))
         var steps = 0
         while true {
@@ -138,16 +144,17 @@ final class Agent: ObservableObject {
                 if r.note != "done", call.name != "ask_user" { skip = "Skipped, because an earlier step did not go through." }
             }
             if phase != .paused { phase = .thinking; status = "Thinking…" }
-            try await Task.sleep(nanoseconds: 700_000_000) // let the screen settle
+            try await mac.settle(after: reply.calls.last?.name ?? "")
             reply = try await brain.report(results, observe(brain))
         }
     }
 
     private func observe(_ b: Brain) async throws -> Observation {
         let mac = self.mac, limit = b.elementLimit
-        let image = try await mac.screenshot(maxWidth: b.maxImageWidth, png: b.wantsPNG)
-        let list = await Task.detached { mac.describeScreen(limit: limit) }.value
-        return Observation(image: image, elements: list)
+        let filter = try await mac.aim() // first, because the list needs to know which screen it is
+        async let list = Task.detached { mac.describeScreen(limit: limit) }.value
+        let image = try await mac.screenshot(filter, maxWidth: b.maxImageWidth, png: b.wantsPNG)
+        return Observation(image: image, elements: await list)
     }
 
     private func handle(_ call: ToolCall) async throws -> ToolResult {

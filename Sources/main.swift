@@ -143,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let glide = state.open && state.corner
         if !agent.running { state.text = ""; state.answer = ""; agent.newChat() }
         if settings.voiceEngine == .local, settings.voiceMode || settings.speakReplies { LocalTalker.warm() }
+        if settings.provider == "gemini", !settings.keys.isEmpty { GeminiBrain.connect() }
         let mouse = NSEvent.mouseLocation
         let f = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
         let target = NSRect(x: f.midX - OrbCard.window.width / 2, y: f.maxY - f.height * 0.08 - OrbCard.window.height, width: OrbCard.window.width, height: OrbCard.window.height)

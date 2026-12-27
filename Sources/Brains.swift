@@ -101,12 +101,21 @@ final class GeminiBrain: Brain {
         (self.keys, self.model, self.thinking, self.base) = (keys, model, thinking, base)
     }
 
+    /// Opens the connection while the user is still talking. Sends nothing: no key and no text.
+    static func connect() {
+        var r = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/")!, timeoutInterval: 10)
+        r.httpMethod = "HEAD"
+        URLSession.shared.dataTask(with: r).resume()
+    }
+
     func chat(_ text: String) async throws -> Reply {
         var body: [String: Any] = [
             "model": model, "store": false, "system_instruction": chatRules(),
             "input": [["type": "user_input", "content": [["type": "text", "text": text]]]],
             "tools": chatTools.map { ["type": "function", "name": $0.0, "description": $0.1, "parameters": $0.2] }]
-        if thinking != "default" { body["generation_config"] = ["thinking_level": thinking] }
+        // Questions need little thought; "low" would only make them slower. Not every model has "minimal".
+        let level = thinking == "low" && ["gemini-helium", "gemini-3.5-flash-lite"].contains(model) ? "minimal" : thinking
+        if level != "default" { body["generation_config"] = ["thinking_level": level] }
         return try parse(try await post(body)).0
     }
 
@@ -207,6 +216,13 @@ final class GeminiBrain: Brain {
             guard var c = h[i][field] as? [[String: Any]] else { continue }
             for j in c.indices where drop > 0 && GeminiBrain.isScreenshot(c[j]) {
                 c[j] = GeminiBrain.blank; drop -= 1
+                // The list of controls belongs to that screenshot, so it goes too.
+                guard let text = c[0]["text"] as? String else { continue }
+                if field == "content" { c[0]["text"] = text.components(separatedBy: "\n\n[Current screen]\n")[0] }
+                else if var p = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+                    p["screen"] = nil
+                    if let d = try? JSONSerialization.data(withJSONObject: p) { c[0]["text"] = String(decoding: d, as: UTF8.self) }
+                }
             }
             h[i][field] = c
         }

@@ -25,6 +25,8 @@ def check(b, headers):
             assert any(c["type"] == "image" for c in s["result"]), "Computer Use Model requires function response to contain an image"
     images = [i for i in images if len(i["data"]) > 1000]  # not the blank stand-ins
     assert 1 <= len(images) <= 8, len(images)
+    text = json.dumps(h)
+    assert text.count("Frontmost app") == len(images), "old lists of controls must go together with their screenshots"
     if turn == 1:  # answering the call that asked for confirmation
         assert json.loads(h[-1]["result"][0]["text"])["safety_acknowledgement"] is True
     return len(images)
@@ -39,6 +41,7 @@ class H(BaseHTTPRequestHandler):
         key = self.headers["x-goog-api-key"]; tried.append(key)
         if key != "test-key": return self.out(429, {"error": {"code": 429, "message": "quota"}})
         if b["tools"][-1].get("name") == "use_computer":  # plain chat
+            if b["generation_config"] != {"thinking_level": "minimal"}: return self.out(400, {"error": {"message": "chat should think little"}})
             text = json.dumps(b["input"])
             if "image" in text or len(b["tools"]) != 5 or b["store"] is not False: return self.out(400, {"error": {"message": "chat must not send images"}})
             pick = next((t for w, t in (("Safari", "open_app"), ("YouTube", "open_url"), ("Claude", "hide_app"), ("wikipedia", "open_url"), ("Calculator", "use_computer"), ("Notes", "use_computer")) if w in text), None)

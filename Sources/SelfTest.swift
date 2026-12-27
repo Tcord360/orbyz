@@ -16,6 +16,15 @@ enum SelfTest {
             case "render": render(to: a[1]); return true
             case "perms": // launch with `open` so macOS judges the app itself, not the terminal
                 try "accessibility=\(MacControl.canControl) screen=\(MacControl.canSee) version=\(Updater.version)".write(toFile: a[1], atomically: true, encoding: .utf8); return true
+            case "settle": // how long a step waits before the model sees the screen; only looks
+                let mac = MacControl(); var out = ""
+                for _ in 0..<3 {
+                    let t = Date(); try await mac.settle(after: "click"); let w = Date().timeIntervalSince(t)
+                    let f = try await mac.aim(); async let l = Task.detached { mac.describeScreen(limit: 70) }.value
+                    let i = try await mac.screenshot(f, maxWidth: 1440, png: true); _ = await l
+                    out += String(format: "wait %.2f, look %.2f, %d KB\n", w, Date().timeIntervalSince(t) - w, i.count / 1000)
+                }
+                try out.write(toFile: a[1], atomically: true, encoding: .utf8); return true
             case "history":
                 let h = History(folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-history-\(getpid())"))
                 defer { try? FileManager.default.removeItem(at: h.folder) }
@@ -236,6 +245,17 @@ enum SelfTest {
             if got != kind { ok = false }
             print(got == kind ? "ok  " : "FAIL", name, "->", got)
         }
+        let apps = ["safari": "Safari", "calculator": "Calculator", "notes": "Notes", "settings": "System Settings"]
+        for (say, want) in [("Open Safari.", "open_app Safari"), ("Can you open the Calculator app please?", "open_app Calculator"), ("quit Notes", "quit_app Notes"),
+                            ("Open Settings", "open_app System Settings"), ("Open YouTube", "open_url https://youtube.com"), ("go to wikipedia.org", "open_url https://wikipedia.org"),
+                            ("Open Safari and search for shoes", ""), ("Open the last email", ""), ("Close Safari", ""), ("What is Safari?", ""), ("open it", ""), ("Hide my files", ""), ("open 3.5", "")] {
+            let c = Quick.parse(say, apps: apps), got = c.map { "\($0.name) \($0.args.values.first as? String ?? "")" } ?? ""
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", say, "->", got.isEmpty ? "ask the model" : got)
+        }
+        let patience = Voice.patience("how tall is it") == 1 && Voice.patience("open notes and") == 1.5 && Voice.patience("what") == 1.5
+        if !patience { ok = false }
+        print(patience ? "ok  " : "FAIL", "patience")
         let plain = info("AXTextField")
         expect("allow", "click Search", Safety.check("click", [:], target: info("AXButton", "Search"), focus: plain))
         expect("confirm", "click Send", Safety.check("click", [:], target: info("AXButton", "Send"), focus: plain))
