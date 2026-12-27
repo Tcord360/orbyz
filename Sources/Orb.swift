@@ -124,6 +124,7 @@ final class OrbRenderer: NSObject, MTKViewDelegate {
         float bright = 0.19 + 0.26 * ridge + 0.85 * edge;
         bright *= p.z < 0 ? 0.55 : 1.0;
         bright *= 0.85 + 0.35 * u.energy;
+        bright *= 1 + 1.3 * (1 - smoothstep(140.0, 420.0, u.pixels)); // small orbs have fewer dots, so each shines more
         float size = u.pixels / 600 * (1.9 + 1.0 * h2);
         if (h1 > 0.9985 && p.z > 0.25) { // stars inside
             col = float3(0.85, 0.93, 1); size *= 1.9;

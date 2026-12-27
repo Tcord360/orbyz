@@ -1,7 +1,8 @@
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 
-/// `Deskhand --selftest rules | gemini-mock <url> | render <folder> | local <url> <model> [fast] [list]`. Never touches the mouse, keyboard or your keys.
+/// `Orbyz --selftest rules | gemini-mock <url> | render <folder> | local <url> <model> [fast] [list]`. Never touches the mouse, keyboard or your keys.
 @MainActor
 enum SelfTest {
     static func run(_ argv: [String]) async -> Bool {
@@ -15,12 +16,14 @@ enum SelfTest {
             case "perms": // launch with `open` so macOS judges the app itself, not the terminal
                 try "accessibility=\(MacControl.canControl) screen=\(MacControl.canSee) version=\(Updater.version)".write(toFile: a[1], atomically: true, encoding: .utf8); return true
             case "keys":
-                let s = KeyStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("deskhand-test-\(getpid())/k.json"))
+                let s = KeyStore(file: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-test-\(getpid())/k.json"))
                 defer { try? FileManager.default.removeItem(at: s.file.deletingLastPathComponent()) }
                 try s.save(["a"]); try s.save(["a", "b"])
                 let mode = (try FileManager.default.attributesOfItem(atPath: s.file.path)[.posixPermissions] as? Int) ?? 0
                 let ok = s.load() == ["a", "b"] && mode == 0o600
                 print(ok ? "PASS" : "FAIL", "key file, mode", String(mode, radix: 8)); return ok
+            case "chat-gemini": return try await chat(GeminiBrain(keys: ["test-key"], model: "gemini-helium", thinking: "low", base: a[1]))
+            case "chat-local": return try await chat(LocalBrain(base: a[1], model: a[2], fast: true))
             case "update": // <api url> <app to replace>: the same code as the button, against a test server
                 let app = URL(fileURLWithPath: a[2])
                 let r = try await Updater.latest(api: a[1], repo: "test/test")
@@ -46,11 +49,9 @@ enum SelfTest {
             h.cacheDisplay(in: h.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/\(name).png"))
         }
-        shot("main", NSSize(width: 480, height: 540), MainView(agent: Agent(settings: settings), settings: settings, voice: Voice()))
-        let provider = settings.provider
-        settings.provider = "gemini"; shot("gemini", nil, SettingsView(settings: settings))
-        settings.provider = "local"; shot("local", nil, SettingsView(settings: settings))
-        settings.provider = provider
+        let up = Updater(), voice = Voice()
+        shot("main", NSSize(width: 480, height: 540), MainView(agent: Agent(settings: settings), settings: settings, voice: voice, updater: up))
+        shot("gemini", nil, SettingsView(settings: settings, updater: up, voice: voice))
         if let orb = OrbRenderer.make() {
             for (name, size, t, e) in [("orb", 660, Float(4), Float(0.3)), ("orb-lively", 660, 9, 1), ("orb-small", 80, 4, 0.6)] {
                 guard let (img, ms) = orb.still(size: size, at: t, energy: e) else { print("orb FAIL"); continue }
@@ -58,14 +59,35 @@ enum SelfTest {
                 try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/\(name).png"))
             }
         } else { print("orb FAIL: no renderer") }
-        let q = QuickState(); q.open = true
-        shot("quick", nil, QuickView(state: q, submit: {}, openChat: {}, close: {}))
-        q.asked = "What is 18% of 240?"; q.answer = "18% of 240 is 43.2."
-        shot("quick-answer", nil, QuickView(state: q, submit: {}, openChat: {}, close: {}))
-        let a = Agent(settings: settings)
-        a.approval = "Click “Send”\n“Send” may be hard to undo"; shot("approve", nil, HUDView(agent: a))
-        a.approval = nil; a.question = "Which Anna should I write to?"; shot("question", nil, HUDView(agent: a))
-        a.question = nil; a.phase = .paused; a.status = "Paused: you moved the mouse"; shot("paused", nil, HUDView(agent: a))
+    }
+
+    /// Plays the orb through its states in the real window and saves pictures of that window only. Uses no model, mouse or microphone.
+    static func demo(_ d: AppDelegate, to dir: String) async {
+        var out = ""
+        func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+        func shot(_ name: String) async {
+            out += "\(name) \(NSStringFromRect(d.panel.frame)) key=\(d.panel.isKeyWindow) typing=\(d.panel.firstResponder is NSTextView)\n"
+            guard let c = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true),
+                  let w = c.windows.first(where: { $0.windowID == CGWindowID(d.panel.windowNumber) }) else { out += "  no picture\n"; return }
+            let cfg = SCStreamConfiguration()
+            cfg.width = Int(w.frame.width); cfg.height = Int(w.frame.height); cfg.showsCursor = false
+            guard let img = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: w), configuration: cfg) else { out += "  capture failed\n"; return }
+            try? NSBitmapImageRep(cgImage: img).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/\(name).png"))
+        }
+        d.muted = true
+        await wait(1.2)
+        d.openOrb(); await wait(1.2); await shot("1-open")
+        d.state.asked = "Open Calculator"; d.agent.pretend(.thinking, "Looking at the screen…", controlling: true)
+        d.controlStarted()
+        for i in 1...6 { await wait(0.09); out += "glide \(i) \(NSStringFromRect(d.panel.frame))\n" }
+        await shot("2-gliding"); await wait(1.5); await shot("3-corner")
+        d.agent.pretend(.paused, "Paused", controlling: true); await wait(1.2); await shot("4-paused")
+        d.agent.pretend(.waiting, "", controlling: true); d.agent.approval = "Click “Send”\n“Send” may be hard to undo"; await wait(1.5); await shot("5-approval")
+        d.agent.approval = nil; d.agent.pretend(.idle, "", controlling: false)
+        d.state.answer = "Calculator is open."; await wait(1.5); await shot("6-answer")
+        d.openOrb(); await wait(1.5); await shot("7-back")
+        try? out.write(toFile: dir + "/demo.txt", atomically: true, encoding: .utf8)
+        exit(0)
     }
 
     static func testRules() -> Bool {
@@ -94,6 +116,24 @@ enum SelfTest {
         expect("confirm", "cmd+backspace", Safety.check("hotkey", ["keys": ["Meta", "Backspace"]], target: nil, focus: plain))
         expect("confirm", "cmd+enter as string", Safety.check("press_key", ["key": "cmd+enter"], target: nil, focus: plain))
         expect("allow", "cmd+c", Safety.check("hotkey", ["keys": ["cmd", "c"]], target: nil, focus: plain))
+        for (said, want) in [("continue", PauseCommand.resume), ("Okay, resume please", .resume), ("you can keep going", .resume), ("ga maar verder", .resume),
+                             ("don’t continue", nil), ("wait, not yet", nil), ("stop", .stop), ("cancel that", .stop), ("what a nice day", nil),
+                             ("so then I told her we could continue the meeting tomorrow", nil)] as [(String, PauseCommand?)] {
+            let got = PauseCommand.parse(said)
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", "saying “\(said)” ->", got.map { "\($0)" } ?? "ignored")
+        }
+        return ok
+    }
+
+    /// Questions must be answered in words, tasks must ask for the Mac.
+    static func chat(_ b: Brain) async throws -> Bool {
+        var ok = true
+        for (text, mac) in [("What is the capital of France?", false), ("Open Calculator and work out 18% of 240", true)] {
+            let t = Date(), r = try await b.chat(text), used = r.calls.contains { $0.name == "use_computer" }
+            if used != mac { ok = false }
+            print(used == mac ? "ok  " : "FAIL", text, "->", used ? "uses the Mac: \(r.calls[0].args)" : r.text, "(\(Int(Date().timeIntervalSince(t)))s)")
+        }
         return ok
     }
 

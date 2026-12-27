@@ -3,76 +3,60 @@ import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
-/// Never takes the keyboard away from the app being operated, except to answer a question.
-final class HUDPanel: NSPanel {
-    var wantsKeyboard = false
+/// Never takes the keyboard from the app being operated, except when the user should type.
+final class OrbPanel: NSPanel {
+    var wantsKeyboard = true
     override var canBecomeKey: Bool { wantsKeyboard }
+}
+/// Buttons react to the first click, even though the panel is not the active window.
+final class FirstClickView<V: View>: NSHostingView<V> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let settings = AppSettings()
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    let settings: AppSettings
     lazy var agent = Agent(settings: settings)
-    let voice = Voice()
-    let quick = QuickState()
-    var fromQuick = false
-    var window: NSWindow!, hud: HUDPanel!, quickPanel: HUDPanel!, statusItem: NSStatusItem!
-    var lastApp: NSRunningApplication?
-    var bag = Set<AnyCancellable>()
-    var lastEsc = Date.distantPast
-    var travel = 0.0, travelStart = Date.distantPast
+    let voice = Voice(), updater = Updater(), state = OrbState()
+    var window: NSWindow!, panel: OrbPanel!, statusItem: NSStatusItem!
+    private var fromOrb = false
+    private var lastApp: NSRunningApplication?
+    private var bag = Set<AnyCancellable>()
+    private var lastEsc = Date.distantPast
+    private var travel = 0.0, travelStart = Date.distantPast
+    private var dragFrom: (mouse: NSPoint, origin: NSPoint)?
+    private var gliding = 0
+    private var cardSize = CGSize(width: 340, height: 90)
+    /// Top right point of the card in the corner. Follows the user when they drag it.
+    private var anchor: NSPoint?
+
+    init(settings: AppSettings = AppSettings()) { self.settings = settings; super.init() }
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.mainMenu = makeMenu()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 580),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "Deskhand"
+        window.title = "Orbyz"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: MainView(agent: agent, settings: settings, voice: voice))
+        window.contentView = NSHostingView(rootView: MainView(agent: agent, settings: settings, voice: voice, updater: updater))
         window.center()
         window.setFrameAutosaveName("main")
-
-        hud = HUDPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        hud.level = .statusBar
-        hud.isOpaque = false; hud.backgroundColor = .clear; hud.hasShadow = true
-        hud.hidesOnDeactivate = false
-        hud.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let host = NSHostingController(rootView: HUDView(agent: agent))
-        host.sizingOptions = [.preferredContentSize]
-        hud.contentViewController = host
-
-        quickPanel = HUDPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        quickPanel.wantsKeyboard = true
-        quickPanel.level = .floating
-        quickPanel.isOpaque = false; quickPanel.backgroundColor = .clear; quickPanel.hasShadow = false
-        quickPanel.hidesOnDeactivate = false
-        quickPanel.isMovableByWindowBackground = true
-        quickPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let quickHost = NSHostingController(rootView: QuickView(state: quick, submit: { [weak self] in self?.quickSubmit() },
-            openChat: { [weak self] in self?.closeQuick(); self?.show() }, close: { [weak self] in self?.closeQuick() }))
-        quickHost.sizingOptions = []
-        quickPanel.contentViewController = quickHost
-        quickPanel.setContentSize(QuickView.window)
-        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: quickPanel).sink { [weak self] _ in
-            guard let self, self.quick.answer.isEmpty else { return } // an answer stays until it is closed
-            self.closeQuick()
-        }.store(in: &bag)
+        window.subtitle = settings.brainName
         settings.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in
             guard let self else { return }
             self.window.subtitle = self.settings.brainName
         }.store(in: &bag)
-        window.subtitle = settings.brainName
 
+        makePanel()
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "cursorarrow.rays", accessibilityDescription: "Deskhand")
-        statusItem.button?.action = #selector(statusClicked); statusItem.button?.target = self
+        statusItem.button?.image = NSImage(systemSymbolName: "circle.hexagongrid.fill", accessibilityDescription: "Orbyz")
+        statusItem.menu = makeStatusMenu()
 
-        agent.onStart = { [weak self] in self?.started() }
+        agent.onControl = { [weak self] in self?.controlStarted() }
         agent.onFinish = { [weak self] in self?.finished() }
-        agent.clickThrough = { [weak self] in self?.hud.ignoresMouseEvents = $0 }
-        agent.speak = { [weak self] in if self?.settings.speakReplies == true { self?.voice.say($0) } }
-        agent.$question.dropFirst().removeDuplicates().sink { [weak self] q in self?.keyboardToHUD(q != nil) }.store(in: &bag)
-        agent.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] in self?.placeHUD() }.store(in: &bag)
+        agent.clickThrough = { [weak self] in self?.panel.ignoresMouseEvents = $0 }
+        agent.$question.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] in self?.questionChanged($0) }.store(in: &bag)
+        agent.$phase.removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] in self?.phaseChanged($0) }.store(in: &bag)
 
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification).sink { [weak self] n in
             let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
@@ -84,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] e in self?.watch(e) }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.watch(e); return e }
 
-        HotKey.shared.action = { [weak self] in self?.toggleQuick() }
+        HotKey.shared.action = { [weak self] in self?.toggleOrb() }
         if !HotKey.shared.register(settings.shortcut) {
             agent.log.append(LogLine(kind: .error, text: "The shortcut \(settings.shortcut.label) is taken by another app. Choose a new one in Settings."))
         }
@@ -103,87 +87,255 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastEsc = Date()
             return
         }
-        guard agent.phase == .thinking || agent.phase == .acting, Date() > agent.ignoreMouseUntil else { return }
+        guard agent.controlling, agent.phase == .thinking || agent.phase == .acting, Date() > agent.ignoreMouseUntil else { return }
         if e.type != .mouseMoved { agent.pause(); return }
         if Date().timeIntervalSince(travelStart) > 0.5 { travel = 0; travelStart = Date() }
         travel += hypot(e.deltaX, e.deltaY)
-        if travel > 100 { travel = 0; agent.pause() }
+        if travel > 60 { travel = 0; agent.pause() }
     }
 
-    private func started() {
-        window.orderOut(nil); closeQuick()
-        placeHUD(); hud.orderFrontRegardless()
-        // Hand focus back, or the assistant would type into its own window.
-        let target = lastApp.flatMap { $0.isTerminated ? nil : $0 }
-            ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
-        if let target { NSApp.yieldActivation(to: target); target.activate() }
+    // MARK: The orb
+
+    private func makePanel() {
+        panel = OrbPanel(contentRect: NSRect(origin: .zero, size: OrbCard.window), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        let actions = OrbActions(submit: { [weak self] in self?.submit(self?.state.text ?? "") }, talk: { [weak self] in self?.talk() },
+                                 openChat: { [weak self] in self?.closeOrb(); self?.show() }, close: { [weak self] in self?.closeOrb() },
+                                 drag: { [weak self] in self?.drag(ended: $0) }, resized: { [weak self] in self?.resized($0) })
+        let host = FirstClickView(rootView: OrbCard(state: state, agent: agent, settings: settings, voice: voice, act: actions))
+        host.sizingOptions = []
+        panel.contentView = host
+        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: panel).sink { [weak self] _ in
+            guard let self, self.state.answer.isEmpty, !self.state.corner, !self.agent.running, !self.voice.requesting else { return }
+            self.closeOrb() // an answer stays until it is closed
+        }.store(in: &bag)
     }
 
-    private func finished() {
-        hud.orderOut(nil)
-        if fromQuick { showAnswer() } else { show() }
+    private func toggleOrb() {
+        if agent.controlling { return }
+        if state.open, panel.isKeyWindow, !state.corner { closeOrb(); return }
+        openOrb()
     }
 
-    private func keyboardToHUD(_ on: Bool) {
-        hud.wantsKeyboard = on
-        guard hud.isVisible else { return }
-        if on { hud.makeKeyAndOrderFront(nil) } else { hud.orderOut(nil); hud.orderFrontRegardless() }
-    }
-
-    private func placeHUD() {
-        DispatchQueue.main.async { [self] in
-            guard let screen = NSScreen.screens.first, let size = hud.contentViewController?.preferredContentSize, size.width > 0 else { return }
-            let f = screen.visibleFrame
-            hud.setFrame(NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height - 8, width: size.width, height: size.height), display: true)
-        }
-    }
-
-    private func show() { NSApp.activate(); window.makeKeyAndOrderFront(nil) }
-
-    @objc private func statusClicked() {
-        if agent.running { return }
-        if window.isVisible, NSApp.isActive { window.orderOut(nil); NSApp.hide(nil) } else { show() }
-    }
-
-    // MARK: Quick ask
-
-    private func toggleQuick() {
-        guard !agent.running else { return }
-        if quick.open, quickPanel.isKeyWindow { closeQuick(); return }
-        if !quick.open {
-            quick.text = ""; quick.answer = ""
-            let mouse = NSEvent.mouseLocation
-            if let f = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame {
-                quickPanel.setFrameTopLeftPoint(NSPoint(x: f.midX - QuickView.window.width / 2, y: f.maxY - f.height * 0.08))
-            }
-        }
-        quickPanel.makeKeyAndOrderFront(nil)
-        quick.open = true
-        quick.focusTick += 1
+    func openOrb() {
+        let glide = state.open && state.corner
+        if !agent.running { state.text = ""; state.answer = "" }
+        let mouse = NSEvent.mouseLocation
+        let f = (NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        let target = NSRect(x: f.midX - OrbCard.window.width / 2, y: f.maxY - f.height * 0.08 - OrbCard.window.height, width: OrbCard.window.width, height: OrbCard.window.height)
+        if glide { growAround(); move(to: target) } else { gliding += 1; panel.setFrame(target, display: true) }
+        state.corner = false
+        panel.wantsKeyboard = true
+        panel.makeKeyAndOrderFront(nil)
+        state.open = true
+        state.focusTick += 1
+        if settings.voiceMode, !muted { listen() }
     }
 
     /// Lets the closing animation finish before the window goes away.
-    private func closeQuick() {
-        guard quick.open else { return }
-        quick.open = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [self] in if !quick.open { quickPanel.orderOut(nil) } }
+    private func closeOrb() {
+        guard state.open, !agent.controlling else { return }
+        if agent.running, fromOrb { agent.stop() }
+        voice.stop(); voice.hush()
+        state.open = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [self] in if !state.open { panel.orderOut(nil) } }
     }
 
-    private func quickSubmit() {
-        let t = quick.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty, !agent.running else { return }
-        quick.asked = t; quick.text = ""
-        fromQuick = true
+    private func talk() {
+        if agent.question != nil { voice.listening ? voice.stop() : answerByVoice(); return }
+        guard settings.voiceMode, !agent.running else { return }
+        voice.listening ? voice.stop() : listen()
+    }
+
+    private func listen() { voice.hear { [weak self] in if !$0.isEmpty { self?.submit($0) } } }
+
+    private func submit(_ raw: String) {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        state.text = ""
+        if agent.question != nil { agent.answer(t); return }
+        guard !agent.running else { return }
+        voice.stop(); voice.hush()
+        state.asked = t; state.answer = ""
+        fromOrb = true
         agent.run(t)
-        if !agent.running { showAnswer() } // for example, a missing permission
     }
 
-    private func showAnswer() {
-        fromQuick = false
-        quick.failed = agent.log.last?.kind == .error
-        quick.answer = agent.log.last?.text ?? ""
-        quick.open = true
-        quickPanel.orderFrontRegardless() // without taking the keyboard: the user may be typing elsewhere
+    /// The model wants to use the Mac: glide to the corner and give the keyboard back.
+    func controlStarted() {
+        window.orderOut(nil)
+        releaseKeyboard()
+        let was = state.open
+        if was, !state.corner { growAround() }
+        state.answer = ""; state.corner = true; state.open = true
+        let target = cornerFrame(OrbCard.window)
+        if was { move(to: target) } else { panel.setFrame(target, display: true); trimSoon() }
+        panel.orderFrontRegardless()
+        // From the chat window, focus must go back to the app the user was in.
+        if NSApp.isActive {
+            let app = lastApp.flatMap { $0.isTerminated ? nil : $0 } ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+            if let app { NSApp.yieldActivation(to: app); app.activate() }
+        }
+    }
+
+    private func releaseKeyboard() {
+        panel.wantsKeyboard = false
+        if panel.isKeyWindow { panel.orderOut(nil); panel.orderFrontRegardless() }
+    }
+
+    private func finished() {
+        voice.stop()
+        let last = agent.log.last, text = last?.text ?? ""
+        if fromOrb {
+            fromOrb = false
+            guard state.open else { return } // closed while thinking
+            state.failed = last?.kind == .error
+            state.answer = text
+            panel.wantsKeyboard = true // available again, but not taken: the user may be typing elsewhere
+            if settings.voiceMode || settings.speakReplies { voice.say(text) }
+        } else {
+            closeOrb(); show()
+            if settings.speakReplies { voice.say(text) }
+        }
+    }
+
+    private func questionChanged(_ q: String?) {
+        guard let q else { voice.stop(); voice.hush(); if agent.controlling { releaseKeyboard() }; return }
+        if settings.voiceMode { voice.say(q) { [weak self] in self?.answerByVoice() } }
+        else {
+            panel.wantsKeyboard = true; panel.makeKeyAndOrderFront(nil); state.focusTick += 1
+            if settings.speakReplies { voice.say(q) }
+        }
+    }
+
+    private func answerByVoice() {
+        voice.hear { [weak self] t in if !t.isEmpty, self?.agent.question != nil { self?.agent.answer(t) } }
+    }
+
+    private var watchingForResume = false
+    var muted = false // the demo leaves the microphone alone
+    private func phaseChanged(_ p: Agent.Phase) {
+        if p == .paused, !muted, settings.voiceMode || Voice.allowed {
+            watchingForResume = true
+            voice.watch { [weak self] said in
+                guard let self, let command = PauseCommand.parse(said) else { return false }
+                DispatchQueue.main.async { command == .resume ? self.agent.resume() : self.agent.stop() }
+                return true
+            }
+        } else if p != .paused, watchingForResume { watchingForResume = false; voice.stop() }
+    }
+
+    // MARK: Moving the panel
+
+    private func cornerFrame(_ size: CGSize) -> NSRect {
+        let main = (NSScreen.screens.first ?? NSScreen.main)?.visibleFrame ?? .zero
+        var a = anchor ?? NSPoint(x: main.maxX - 14, y: main.maxY - 14)
+        if !NSScreen.screens.contains(where: { $0.frame.contains(NSPoint(x: a.x - 40, y: a.y - 40)) }) { a = NSPoint(x: main.maxX - 14, y: main.maxY - 14) }
+        return NSRect(x: a.x + OrbCard.margin - size.width, y: a.y + OrbCard.margin - size.height, width: size.width, height: size.height)
+    }
+    private var trimmed: CGSize { CGSize(width: cardSize.width + OrbCard.margin * 2, height: cardSize.height + OrbCard.margin * 2) }
+
+    /// Full size window around the card where it is now, so nothing is cut off while it changes shape.
+    private func growAround() {
+        gliding += 1
+        guard panel.frame.size != OrbCard.window else { return }
+        let f = panel.frame
+        panel.setFrame(NSRect(x: f.maxX - OrbCard.window.width, y: f.maxY - OrbCard.window.height, width: OrbCard.window.width, height: OrbCard.window.height), display: true)
+    }
+
+    private func move(to f: NSRect) {
+        gliding += 1
+        let calm = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = calm ? 0 : 0.7
+            c.timingFunction = CAMediaTimingFunction(controlPoints: 0.3, 0.0, 0.1, 1.0)
+            panel.animator().setFrame(f, display: true)
+        }
+        trimSoon()
+    }
+
+    /// Once still, shrink the invisible part of the window so it never blocks clicks.
+    private func trimSoon() {
+        gliding += 1
+        let mine = gliding
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+            guard mine == gliding else { return }
+            gliding = 0
+            if state.corner, dragFrom == nil { panel.setFrame(cornerFrame(trimmed), display: true) }
+        }
+    }
+
+    private func resized(_ s: CGSize) {
+        cardSize = s
+        guard state.corner, gliding == 0, dragFrom == nil else { return }
+        // Grow at once, but wait for the animation before shrinking.
+        let now = panel.frame.size
+        if trimmed.height > now.height || trimmed.width > now.width {
+            panel.setFrame(cornerFrame(CGSize(width: max(now.width, trimmed.width), height: max(now.height, trimmed.height))), display: true)
+        }
+        trimSoon(); gliding = max(gliding, 1)
+    }
+
+    private func drag(ended: Bool) {
+        let m = NSEvent.mouseLocation
+        if dragFrom == nil { gliding += 1; dragFrom = (m, panel.frame.origin) }
+        if let d = dragFrom { panel.setFrameOrigin(NSPoint(x: d.origin.x + m.x - d.mouse.x, y: d.origin.y + m.y - d.mouse.y)) }
+        guard ended else { return }
+        dragFrom = nil
+        if state.corner { anchor = NSPoint(x: panel.frame.maxX - OrbCard.margin, y: panel.frame.maxY - OrbCard.margin) }
+        trimSoon()
+    }
+
+    // MARK: Menus
+
+    @objc private func show() { NSApp.activate(); window.makeKeyAndOrderFront(nil) }
+    @objc private func openSettings() { show(); settings.showSettings = true }
+    @objc private func askOrb() { DispatchQueue.main.async { self.openOrb() } }
+    @objc private func checkForUpdates() {
+        Task {
+            await updater.check()
+            let a = NSAlert()
+            switch updater.state {
+            case .available(let r):
+                a.messageText = "Orbyz \(r.version) is available"
+                a.informativeText = "You have \(Updater.version). Your settings, keys and shortcut are kept."
+                a.addButton(withTitle: "Install and Reopen"); a.addButton(withTitle: "Later")
+                NSApp.activate()
+                guard a.runModal() == .alertFirstButtonReturn else { return }
+                await updater.install(r)
+                if case .failed(let m) = updater.state { tell("The update was not installed", m) }
+            case .failed(let m): tell("Updates could not be checked", m)
+            default: tell("You have the latest version", "Orbyz \(Updater.version)")
+            }
+        }
+    }
+    private func tell(_ title: String, _ text: String) {
+        let a = NSAlert(); a.messageText = title; a.informativeText = text
+        NSApp.activate(); a.runModal()
+    }
+
+    func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        if i.action == #selector(askOrb) { return !agent.running }
+        if i.action == #selector(checkForUpdates) { return !agent.running && updater.state != .checking && updater.state != .installing }
+        if i.action == #selector(show) || i.action == #selector(openSettings) { return !agent.controlling }
+        return true
+    }
+
+    private func makeStatusMenu() -> NSMenu {
+        let m = NSMenu()
+        func add(_ t: String, _ a: Selector) { let i = m.addItem(withTitle: t, action: a, keyEquivalent: ""); i.target = self }
+        add("Ask…", #selector(askOrb))
+        add("Open Orbyz", #selector(show))
+        m.addItem(.separator())
+        add("Settings…", #selector(openSettings))
+        add("Check for Updates…", #selector(checkForUpdates))
+        m.addItem(.separator())
+        m.addItem(withTitle: "Quit Orbyz", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        return m
     }
 
     private func makeMenu() -> NSMenu {
@@ -193,7 +345,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             items.forEach { m.addItem(withTitle: $0.0, action: $0.1, keyEquivalent: $0.2) }
             i.submenu = m; bar.addItem(i)
         }
-        add("Deskhand", [("Hide Deskhand", #selector(NSApplication.hide(_:)), "h"), ("Quit Deskhand", #selector(NSApplication.terminate(_:)), "q")])
+        add("Orbyz", [("Settings…", #selector(openSettings), ","), ("Check for Updates…", #selector(checkForUpdates), ""),
+                         ("Hide Orbyz", #selector(NSApplication.hide(_:)), "h"), ("Quit Orbyz", #selector(NSApplication.terminate(_:)), "q")])
         add("Edit", [("Undo", Selector(("undo:")), "z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
                      ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
         add("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
@@ -201,14 +354,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-if CommandLine.arguments.contains("--selftest") {
+if CommandLine.arguments.contains("--selftest"), !CommandLine.arguments.contains("demo") {
     Task { @MainActor in exit(await SelfTest.run(CommandLine.arguments) ? 0 : 1) }
     RunLoop.main.run()
 } else {
     MainActor.assumeIsolated {
-        let delegate = AppDelegate()
+        let demo = CommandLine.arguments.contains("demo")
+        let delegate = AppDelegate(settings: AppSettings(loadKeys: !demo))
         NSApplication.shared.delegate = delegate // weak, but run() below keeps `delegate` alive
         NSApplication.shared.setActivationPolicy(.regular)
+        if demo { Task { @MainActor in await SelfTest.demo(delegate, to: CommandLine.arguments.last!) } }
         withExtendedLifetime(delegate) { NSApplication.shared.run() }
     }
 }

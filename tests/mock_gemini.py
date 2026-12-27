@@ -38,6 +38,11 @@ class H(BaseHTTPRequestHandler):
         b = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         key = self.headers["x-goog-api-key"]; tried.append(key)
         if key != "test-key": return self.out(429, {"error": {"code": 429, "message": "quota"}})
+        if b["tools"][0].get("name") == "use_computer":  # plain chat
+            text = json.dumps(b["input"])
+            if "image" in text or len(b["tools"]) != 1 or b["store"] is not False: return self.out(400, {"error": {"message": "chat must not send images"}})
+            step = {"type": "function_call", "id": "u", "name": "use_computer", "arguments": {"task": "x"}} if "Open" in text else {"type": "model_output", "content": [{"type": "text", "text": "Paris."}]}
+            return self.out(200, {"status": "completed", "steps": [step]})
         try: n = check(b, self.headers)
         except AssertionError as e:
             print("MOCK FAIL", e, flush=True); return self.out(400, {"error": {"message": f"bad request: {e}"}})

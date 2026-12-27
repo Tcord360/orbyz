@@ -10,6 +10,9 @@ final class AppSettings: ObservableObject {
     @Published var localModel: String { didSet { d.set(localModel, forKey: "localModel") } }
     @Published var localFast: Bool { didSet { d.set(localFast, forKey: "localFast") } }
     @Published var askEveryStep: Bool { didSet { d.set(askEveryStep, forKey: "askEveryStep") } }
+    /// The orb listens as soon as it opens, and has no text field.
+    @Published var voiceMode: Bool { didSet { d.set(voiceMode, forKey: "voiceMode") } }
+    @Published var showSettings = false // not saved
     @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
     @Published var shortcut: Shortcut { didSet { d.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") } }
     @Published private(set) var keys: [String]
@@ -22,6 +25,7 @@ final class AppSettings: ObservableObject {
         localModel = d.string(forKey: "localModel") ?? ""
         localFast = d.bool(forKey: "localFast")
         askEveryStep = d.bool(forKey: "askEveryStep")
+        voiceMode = d.bool(forKey: "voiceMode")
         speakReplies = d.bool(forKey: "speakReplies")
         shortcut = d.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
         keys = loadKeys ? KeyStore().loadOrMigrate() : []
@@ -40,7 +44,6 @@ final class AppSettings: ObservableObject {
         return nil
     }
 
-    var brainID: String { provider == "gemini" ? "g|\(geminiModel)|\(thinking)|\(keys.hashValue)" : "l|\(localBase)|\(localModel)|\(localFast)" }
     var brainName: String { provider == "gemini" ? geminiModel : (localModel.isEmpty ? "no local model chosen" : localModel) }
     /// False when a "local" server is really another machine, because screenshots would leave this Mac.
     var localIsThisMac: Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(URL(string: LocalBrain.clean(localBase))?.host ?? "") }

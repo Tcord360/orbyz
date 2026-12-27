@@ -9,7 +9,7 @@ final class Updater: ObservableObject {
     @Published var state = State.idle
 
     static var version: String { Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0" }
-    static var repo: String { Bundle.main.infoDictionary?["DeskhandRepo"] as? String ?? "" }
+    static var repo: String { Bundle.main.infoDictionary?["OrbyzRepo"] as? String ?? "" }
 
     func check() async {
         state = .checking
@@ -39,8 +39,8 @@ final class Updater: ObservableObject {
         if status == 404 { throw ControlError("No public release was found. The GitHub project may still be private.") }
         guard status == 200, let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tag = j["tag_name"] as? String
         else { throw ControlError("GitHub could not be checked (\(status)). Try again later.") }
-        let asset = (j["assets"] as? [[String: Any]])?.first { $0["name"] as? String == "Deskhand.zip" }
-        guard let s = asset?["browser_download_url"] as? String, let zip = URL(string: s) else { throw ControlError("The latest release has no Deskhand.zip.") }
+        let asset = (j["assets"] as? [[String: Any]])?.first { $0["name"] as? String == "Orbyz.zip" }
+        guard let s = asset?["browser_download_url"] as? String, let zip = URL(string: s) else { throw ControlError("The latest release has no Orbyz.zip.") }
         return Release(version: tag.hasPrefix("v") ? String(tag.dropFirst()) : tag, zip: zip)
     }
 
@@ -58,7 +58,7 @@ final class Updater: ObservableObject {
         p.arguments = ["-x", "-k", file.path, dir.path]
         p.standardError = FileHandle.nullDevice
         try p.run(); p.waitUntilExit()
-        let new = dir.appendingPathComponent("Deskhand.app")
+        let new = dir.appendingPathComponent("Orbyz.app")
         guard p.terminationStatus == 0, fm.fileExists(atPath: new.path) else { throw ControlError("The download is damaged. Nothing was changed.") }
 
         try verify(new)

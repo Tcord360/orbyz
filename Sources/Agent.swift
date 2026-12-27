@@ -17,14 +17,13 @@ final class Agent: ObservableObject {
 
     let mac = MacControl()
     let settings: AppSettings
-    var onStart: () -> Void = {}
+    /// Called when a task starts using the Mac. Plain questions never do.
+    var onControl: () -> Void = {}
     var onFinish: () -> Void = {}
     /// Lets our own floating bar pass clicks through while the assistant is clicking.
     var clickThrough: (Bool) -> Void = { _ in }
-    var speak: (String) -> Void = { _ in }
 
-    private var brain: Brain?
-    private var brainID = ""
+    @Published private(set) var controlling = false
     private var task: Task<Void, Never>?
     private var approvalWait: CheckedContinuation<Bool, Never>?
     private var questionWait: CheckedContinuation<String?, Never>?
@@ -34,42 +33,56 @@ final class Agent: ObservableObject {
     init(settings: AppSettings) { self.settings = settings }
     var running: Bool { phase != .idle }
 
-    func newChat() { guard !running else { return }; log = []; brain = nil }
+    func newChat() { guard !running else { return }; log = [] }
 
     func run(_ text: String) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !running, !text.isEmpty else { return }
+        let prompt = withHistory(text)
         log.append(LogLine(kind: .user, text: text))
-        guard MacControl.canControl, MacControl.canSee else {
-            log.append(LogLine(kind: .error, text: "Allow Accessibility and Screen Recording first (see the top of this window), then reopen the app."))
-            return
-        }
-        phase = .thinking; status = "Looking at the screen…"
-        ignoreMouseUntil = Date().addingTimeInterval(1.5)
-        onStart()
+        phase = .thinking; status = "Thinking…"
         task = Task {
             var last = ""
-            do { last = try await loop(text); log.append(LogLine(kind: .assistant, text: last)) }
+            do { last = try await respond(prompt); log.append(LogLine(kind: .assistant, text: last)) }
             catch {
-                // A failed or stopped turn leaves half a history behind; start clean next time.
-                brain = nil
                 let stopped = Task.isCancelled || error is CancellationError
                 last = stopped ? "Stopped." : error.localizedDescription
                 log.append(LogLine(kind: stopped ? .step : .error, text: last))
             }
             mac.releaseAll()
             clickThrough(false)
-            phase = .idle; status = ""
+            controlling = false; phase = .idle; status = ""
             onFinish()
-            speak(last)
         }
     }
 
-    private func loop(_ text: String) async throws -> String {
-        let id = settings.brainID
-        if brain == nil || brainID != id { brain = settings.makeBrain(); brainID = id }
-        guard let brain else { throw ControlError("No model is set up") }
-        try await Task.sleep(nanoseconds: 400_000_000) // let the previous app come forward
+    /// Recent turns as text, so a question and a task can follow on from each other.
+    private func withHistory(_ text: String) -> String {
+        let turns = log.filter { $0.kind == .user || $0.kind == .assistant }.suffix(12)
+            .map { ($0.kind == .user ? "User: " : "You: ") + $0.text.prefix(1500) }
+        return turns.isEmpty ? text : "[Earlier in this conversation]\n" + turns.joined(separator: "\n") + "\n\n[New message]\n" + text
+    }
+
+    private func respond(_ prompt: String) async throws -> String {
+        let brain = settings.makeBrain()
+        let reply = try await brain.chat(prompt)
+        guard let call = reply.calls.first(where: { $0.name == "use_computer" }) else {
+            if reply.text.isEmpty { throw ControlError("The model gave no answer. Try again.") }
+            return reply.text
+        }
+        try Task.checkCancellation()
+        guard MacControl.canControl, MacControl.canSee else {
+            throw ControlError("To use your Mac, I need Accessibility and Screen Recording. Open the Orbyz window to allow them, then reopen the app.")
+        }
+        controlling = true; status = "Looking at the screen…"
+        ignoreMouseUntil = Date().addingTimeInterval(2)
+        onControl()
+        let task = call.args["task"] as? String ?? ""
+        return try await loop(prompt + (task.isEmpty ? "" : "\n\n[Your task now]\n" + task), brain)
+    }
+
+    private func loop(_ text: String, _ brain: Brain) async throws -> String {
+        try await Task.sleep(nanoseconds: 700_000_000) // let the previous app come forward
         var reply = try await brain.ask(text, observe(brain))
         var steps = 0
         while true {
@@ -175,6 +188,9 @@ final class Agent: ObservableObject {
         }
     }
 
+    /// For the demo in SelfTest only.
+    func pretend(_ p: Phase, _ s: String, controlling c: Bool) { controlling = c; phase = p; status = s }
+
     // MARK: Waiting for the user
 
     private func approve(_ text: String) async -> Bool {
@@ -188,7 +204,6 @@ final class Agent: ObservableObject {
         guard !Task.isCancelled else { return nil }
         phase = .waiting; question = text
         log.append(LogLine(kind: .assistant, text: text))
-        speak(text)
         return await withCheckedContinuation { questionWait = $0 }
     }
 
@@ -208,8 +223,8 @@ final class Agent: ObservableObject {
     }
 
     func pause() {
-        guard phase == .thinking || phase == .acting else { return }
-        phase = .paused; status = "Paused: you moved the mouse"
+        guard controlling, phase == .thinking || phase == .acting else { return }
+        phase = .paused; status = "Paused"
     }
 
     func resume() {

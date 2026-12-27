@@ -1,8 +1,8 @@
 #!/bin/bash
-# Builds Deskhand.app next to this script. Needs Xcode (for SwiftUI's macros), nothing else.
+# Builds Orbyz.app next to this script. Needs Xcode (for SwiftUI's macros), nothing else.
 set -euo pipefail
 cd "$(dirname "$0")"
-APP=Deskhand.app
+APP=Orbyz.app
 # Use Xcode for this build only; the system-wide setting is left alone.
 [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 rm -rf "$APP"
@@ -12,22 +12,22 @@ OBJ=$(mktemp -d); trap 'rm -rf "$OBJ"' EXIT
 for a in ${ARCHS:-$(uname -m)}; do
   xcrun swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -target "$a-apple-macosx14.0" Sources/*.swift -o "$OBJ/$a"
 done
-lipo -create "$OBJ"/* -output "$APP/Contents/MacOS/Deskhand"
+lipo -create "$OBJ"/* -output "$APP/Contents/MacOS/Orbyz"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.deskhand.app</string>
-<key>CFBundleName</key><string>Deskhand</string>
-<key>CFBundleExecutable</key><string>Deskhand</string>
+<key>CFBundleName</key><string>Orbyz</string>
+<key>CFBundleExecutable</key><string>Orbyz</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
 <key>CFBundleVersion</key><string>$(cat VERSION)</string>
-<key>DeskhandRepo</key><string>$(cat REPO)</string>
+<key>OrbyzRepo</key><string>$(cat REPO)</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Deskhand listens when you press the microphone button.</string>
-<key>NSSpeechRecognitionUsageDescription</key><string>Deskhand turns your speech into text on this Mac.</string>
+<key>NSMicrophoneUsageDescription</key><string>Orbyz listens when you talk to the orb, press the microphone button, or pause a task.</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>Orbyz turns your speech into text on this Mac.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST

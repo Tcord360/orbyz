@@ -6,7 +6,7 @@ struct MainView: View {
     @ObservedObject var settings: AppSettings
     @ObservedObject var voice: Voice
     @State private var text = ""
-    @State private var showSettings = false
+    @ObservedObject var updater: Updater
     @State private var canControl = MacControl.canControl
     @State private var canSee = MacControl.canSee
     @FocusState private var typing: Bool
@@ -23,10 +23,10 @@ struct MainView: View {
         .toolbar {
             ToolbarItemGroup {
                 Button { agent.newChat() } label: { Label("New chat", systemImage: "square.and.pencil") }.disabled(agent.running)
-                Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                Button { settings.showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
             }
         }
-        .sheet(isPresented: $showSettings) { SettingsView(settings: settings) }
+        .sheet(isPresented: $settings.showSettings) { SettingsView(settings: settings, updater: updater, voice: voice) }
         .onReceive(tick) { _ in canControl = MacControl.canControl; canSee = MacControl.canSee }
         .onReceive(voice.$transcript) { if voice.listening { text = $0 } }
         .onAppear { typing = true }
@@ -37,9 +37,9 @@ struct MainView: View {
             Text("Two permissions are needed").font(.headline)
             row("Accessibility", "to use the mouse and keyboard", canControl) { MacControl.askControl() }
             row("Screen Recording", "to see the screen", canSee) { MacControl.askSee() }
-            Text("Switch Deskhand on in the list that opens. If it isn’t listed, click + there and choose Deskhand, or drag it in from Finder. Then quit and reopen Deskhand.")
+            Text("Switch Orbyz on in the list that opens. If it isn’t listed, click + there and choose Orbyz, or drag it in from Finder. Then quit and reopen Orbyz.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Button("Show Deskhand in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }.controlSize(.small)
+            Button("Show Orbyz in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }.controlSize(.small)
         }
         .padding().frame(maxWidth: .infinity, alignment: .leading).background(.quaternary.opacity(0.4))
     }
@@ -109,12 +109,13 @@ struct MainView: View {
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updater: Updater
+    let voice: Voice
     @Environment(\.dismiss) private var dismiss
     @State private var newKey = ""
     @State private var keyError: String?
     @State private var localModels: [String] = []
     @State private var localNote = ""
-    @StateObject private var updater = Updater()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -125,11 +126,17 @@ struct SettingsView: View {
 
                 if settings.provider == "gemini" { gemini } else { local }
 
-                Section("Quick ask") { ShortcutRecorder(settings: settings) }
+                Section("Orb") {
+                    ShortcutRecorder(settings: settings)
+                    Toggle("Talk instead of typing", isOn: $settings.voiceMode)
+                        .onChange(of: settings.voiceMode) { if settings.voiceMode { voice.requestAccess() } }
+                    Text("The orb starts listening as soon as you open it, answers aloud, and has no text field. Your speech is turned into text on this Mac.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
 
                 Section("Control") {
                     Toggle("Ask before every step", isOn: $settings.askEveryStep)
-                    Text("When this is off, Deskhand still asks before steps that look risky, such as sending, buying, deleting or using a terminal. It can miss some, so watch it work.")
+                    Text("When this is off, Orbyz still asks before steps that look risky, such as sending, buying, deleting or using a terminal. It can miss some, so watch it work.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Read answers aloud", isOn: $settings.speakReplies)
                 }
@@ -181,7 +188,7 @@ struct SettingsView: View {
             Picker("Thinking", selection: $settings.thinking) {
                 Text("Low (faster)").tag("low"); Text("High (more careful)").tag("high"); Text("Model default").tag("default")
             }
-            Text("Screenshots of your screen are sent to Google while a task runs. On Google’s free tier they may be used to improve its products.")
+            Text("Your messages are sent to Google. Screenshots are sent only while Orbyz uses your Mac. On Google’s free tier they may be used to improve its products.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -221,55 +228,5 @@ struct SettingsView: View {
             localNote = localModels.isEmpty ? "The server is running but has no models." : ""
             if settings.localModel.isEmpty, localModels.count == 1 { settings.localModel = localModels[0] }
         } catch { localModels = []; localNote = "No server answered at this address. Start the server in LM Studio (Developer tab) or open Ollama, then refresh." }
-    }
-}
-
-/// The bar at the top of the screen while a task runs.
-struct HUDView: View {
-    @ObservedObject var agent: Agent
-    @State private var reply = ""
-    @FocusState private var typing: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let a = agent.approval {
-                let parts = a.split(separator: "\n", omittingEmptySubsequences: false)
-                Text(parts.first.map(String.init) ?? "").font(.headline).lineLimit(6)
-                Text(parts.dropFirst().joined(separator: "\n")).font(.callout).foregroundStyle(.secondary).lineLimit(8)
-                HStack {
-                    Button("Stop task") { agent.stop() }
-                    Spacer()
-                    Button("Don’t allow") { agent.resolveApproval(false) }
-                    Button("Allow once") { agent.resolveApproval(true) }.buttonStyle(.borderedProminent)
-                }
-            } else if let q = agent.question {
-                Text(q).font(.headline).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    TextField("Your answer", text: $reply).textFieldStyle(.roundedBorder).focused($typing).onSubmit(submit)
-                    Button("Reply", action: submit).buttonStyle(.borderedProminent)
-                }
-                Button("Stop task") { agent.stop() }
-            } else {
-                HStack(spacing: 10) {
-                    if agent.phase == .paused { Image(systemName: "pause.circle.fill").foregroundStyle(.orange) }
-                    else { OrbView(energy: agent.phase == .acting ? 1 : 0.6, running: agent.running).frame(width: 40, height: 40).padding(-6) }
-                    Text(agent.status).lineLimit(1).truncationMode(.tail)
-                    Spacer()
-                    if agent.phase == .paused { Button("Continue") { agent.resume() } }
-                    Button("Stop") { agent.stop() }.help("Or press Esc twice")
-                }
-            }
-        }
-        .padding(14).frame(width: 440)
-        .background(.black, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.1)))
-        .environment(\.colorScheme, .dark)
-        .onChange(of: agent.question) { typing = agent.question != nil }
-    }
-
-    private func submit() {
-        let t = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        reply = ""; agent.answer(t)
     }
 }
