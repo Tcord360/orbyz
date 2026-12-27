@@ -12,18 +12,24 @@ enum SelfTest {
             switch a.first {
             case "rules": return testRules()
             case "gemini-mock": return try await drive(GeminiBrain(keys: ["bad-key", "test-key"], model: "gemini-helium", thinking: "low", base: a[1]), rounds: 12)
+            case "gemini-text": return try await drive(GeminiBrain(keys: ["test-key"], model: "gemini-helium", thinking: "low", base: a[1], textFirst: true), rounds: 12, list: true)
             case "local": return try await drive(LocalBrain(base: a[1], model: a[2], fast: a.contains("fast")), rounds: a.contains("list") ? 1 : 3, list: a.contains("list"))
             case "render": render(to: a[1]); return true
             case "perms": // launch with `open` so macOS judges the app itself, not the terminal
                 try "accessibility=\(MacControl.canControl) screen=\(MacControl.canSee) version=\(Updater.version)".write(toFile: a[1], atomically: true, encoding: .utf8); return true
             case "settle": // how long a step waits before the model sees the screen; only looks
-                let mac = MacControl(); var out = ""
+                let mac = MacControl(); var out = ""; let p = Date(); await ScreenText.prepare()
+                while await !ScreenText.ready { try await Task.sleep(nanoseconds: 50_000_000) }
+                out += String(format: "ready after %.1f\n", Date().timeIntervalSince(p))
                 for _ in 0..<3 {
                     let t = Date(); try await mac.settle(after: "click"); let w = Date().timeIntervalSince(t)
                     let f = try await mac.aim(); async let l = Task.detached { mac.describeScreen(limit: 70) }.value
                     let i = try await mac.screenshot(f, maxWidth: 1440, png: true); _ = await l
                     out += String(format: "wait %.2f, look %.2f, %d KB\n", w, Date().timeIntervalSince(t) - w, i.count / 1000)
                 }
+                let t = Date(), f = try await mac.aim(), big = try await mac.capture(f, width: min(mac.bounds.width * 2, 2560)), w = ScreenText.read(big)
+                let (text, enough) = ScreenText.merge(mac.describeScreen(limit: 70), w)
+                out += String(format: "as text %.2f, %d words found, %d characters, enough %@\n", Date().timeIntervalSince(t), w.count, text.count, "\(enough)")
                 try out.write(toFile: a[1], atomically: true, encoding: .utf8); return true
             case "history":
                 let h = History(folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-history-\(getpid())"))
@@ -330,10 +336,10 @@ enum SelfTest {
             return true
         }
         let data = NSBitmapImageRep(data: img.tiffRepresentation!)!.representation(using: b.wantsPNG ? .png : .jpeg, properties: [:])!
-        let o = Observation(image: data, elements: "Frontmost app: Demo" + (list ? "\nButton \"Help\" x=80 y=60\nButton \"Continue\" x=700 y=750\nButton \"Cancel\" x=300 y=750" : ""))
+        func o(_ look: Bool = false) -> Observation { Observation(image: b.textFirst && !look ? nil : data, elements: "Frontmost app: Demo" + (list ? "\nButton \"Help\" x=80 y=60\nButton \"Continue\" x=700 y=750\nButton \"Cancel\" x=300 y=750" : "")) }
         var hit = false
         var start = Date()
-        var r = try await b.ask("Click the Continue button once. When that is done, say you are finished.", o)
+        var r = try await b.ask("Click the Continue button once. When that is done, say you are finished.", o())
         for i in 1...rounds {
             print("round \(i) (\(Int(Date().timeIntervalSince(start)))s):", r.calls.map { "\($0.name) \($0.args)" }, r.text)
             if r.calls.isEmpty { break }
@@ -341,7 +347,7 @@ enum SelfTest {
                 if let x = c.args["x"] as? NSNumber, let y = c.args["y"] as? NSNumber, (600...800).contains(x.intValue), (687...813).contains(y.intValue) { hit = true }
             }
             start = Date()
-            r = try await b.report(r.calls.map { ToolResult(call: $0, note: "done", acknowledged: $0.args["safety_decision"] != nil) }, o)
+            r = try await b.report(r.calls.map { ToolResult(call: $0, note: "done", acknowledged: $0.args["safety_decision"] != nil) }, o(r.calls.contains { $0.name == "take_screenshot" }))
         }
         print(hit ? "PASS: clicked inside the button" : "FAIL: never clicked the button")
         return hit

@@ -3,6 +3,16 @@ import base64, json, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sent, turn, tried = [], 0, []
 
+def check_text(b):
+    assert all(t["type"] == "function" for t in b["tools"]) and {"click", "type", "take_screenshot", "ask_user"} <= {t["name"] for t in b["tools"]}
+    h = b["input"]
+    assert [s for s in h if s["type"] in ("thought", "function_call", "model_output")] == sent
+    assert [s["id"] for s in h if s["type"] == "function_call"] == [s["call_id"] for s in h if s["type"] == "function_result"]
+    last = [c["type"] for c in (h[-1].get("result") or h[-1]["content"])]
+    assert last == (["text", "image"] if turn == 2 else ["text"]), last  # turn 2 answers take_screenshot
+    assert 1 <= json.dumps(h).count("Frontmost app") <= 8
+    return json.dumps(h).count('"image/png"')
+
 def check(b, headers):
     assert b["model"] == "gemini-helium" and b["store"] is False and b["system_instruction"]
     t = b["tools"][0]
@@ -47,7 +57,8 @@ class H(BaseHTTPRequestHandler):
             pick = next((t for w, t in (("Safari", "open_app"), ("YouTube", "open_url"), ("Claude", "hide_app"), ("wikipedia", "open_url"), ("Calculator", "use_computer"), ("Notes", "use_computer")) if w in text), None)
             step = {"type": "function_call", "id": "u", "name": pick, "arguments": {}} if pick else {"type": "model_output", "content": [{"type": "text", "text": "Paris."}]}
             return self.out(200, {"status": "completed", "steps": [step]})
-        try: n = check(b, self.headers)
+        text = b["tools"][0]["type"] == "function"
+        try: n = check_text(b) if text else check(b, self.headers)
         except AssertionError as e:
             print("MOCK FAIL", e, flush=True); return self.out(400, {"error": {"message": f"bad request: {e}"}})
         turn += 1
@@ -57,6 +68,7 @@ class H(BaseHTTPRequestHandler):
             a = {"x": 700, "y": 750, "intent": "Press Continue"}
             if turn == 1: a["safety_decision"] = {"decision": "require_confirmation", "explanation": "test"}
             steps = [{"type": "thought", "signature": f"sig{turn}"}, {"type": "function_call", "id": f"c{turn}", "name": "click", "arguments": a}]
+            if text and turn == 2: steps[-1].update(name="take_screenshot", arguments={})
             if turn == 3: steps.append({"type": "function_call", "id": "c3b", "name": "wait", "arguments": {"seconds": 1}})
         sent.extend(steps)
         print(f"turn {turn}: format ok, {n} images, first key tried {tried[0]}", flush=True)

@@ -121,11 +121,12 @@ final class Agent: ObservableObject {
         ignoreMouseUntil = Date().addingTimeInterval(2)
         onControl()
         return try await loop(prompt + (task.isEmpty ? "" : "\n\n[Your task now]\n" + task)
-            + (did.isEmpty ? "" : "\n\n[Already done: \(did.joined(separator: ", "))]"), brain)
+            + (did.isEmpty ? "" : "\n\n[Already done: \(did.joined(separator: ", "))]"), brain, opened: !did.isEmpty)
     }
 
-    private func loop(_ text: String, _ brain: Brain) async throws -> String {
-        try await mac.settle(after: "open_app") // let the previous app come forward
+    private func loop(_ text: String, _ brain: Brain, opened: Bool) async throws -> String {
+        try await mac.settle(after: opened ? "open_app" : "") // let the app come forward
+        lastScreen = ""
         var reply = try await brain.ask(text, observe(brain))
         var steps = 0
         while true {
@@ -137,7 +138,9 @@ final class Agent: ObservableObject {
                 if !more { throw CancellationError() }
             }
             var results: [ToolResult] = [], skip: String?
-            for call in reply.calls {
+            for (i, call) in reply.calls.enumerated() {
+                // Several steps from one look: give each a moment to land before the next.
+                if i > 0, skip == nil { try await reply.calls[i - 1].name.hasPrefix("open_") ? mac.settle(after: "open_app") : Task.sleep(nanoseconds: 150_000_000) }
                 if let skip { results.append(ToolResult(call: call, note: skip)); continue }
                 let r = try await handle(call)
                 results.append(r)
@@ -145,16 +148,28 @@ final class Agent: ObservableObject {
             }
             if phase != .paused { phase = .thinking; status = "Thinking…" }
             try await mac.settle(after: reply.calls.last?.name ?? "")
-            reply = try await brain.report(results, observe(brain))
+            reply = try await brain.report(results, observe(brain, after: reply.calls))
         }
     }
 
-    private func observe(_ b: Brain) async throws -> Observation {
+    private var lastScreen = ""
+    private func observe(_ b: Brain, after calls: [ToolCall] = []) async throws -> Observation {
         let mac = self.mac, limit = b.elementLimit
         let filter = try await mac.aim() // first, because the list needs to know which screen it is
         async let list = Task.detached { mac.describeScreen(limit: limit) }.value
-        let image = try await mac.screenshot(filter, maxWidth: b.maxImageWidth, png: b.wantsPNG)
-        return Observation(image: image, elements: await list)
+        guard b.textFirst, ScreenText.ready else {
+            if b.textFirst { ScreenText.prepare() }
+            let image = try await mac.screenshot(filter, maxWidth: b.maxImageWidth, png: b.wantsPNG)
+            return Observation(image: image, elements: await list)
+        }
+        let big = try await mac.capture(filter, width: min(mac.bounds.width * 2, 2560))
+        let words = await Task.detached { ScreenText.read(big) }.value
+        let (text, enough) = ScreenText.merge(await list, words)
+        // A picture only when words are not enough: asked for, hardly any text, or the last steps seem to have done nothing.
+        let stuck = text == lastScreen && calls.contains { !["wait", "ask_user"].contains($0.name) }
+        lastScreen = text
+        let look = !enough || stuck || calls.contains { $0.name == "take_screenshot" }
+        return Observation(image: look ? try await mac.screenshot(filter, maxWidth: b.maxImageWidth, png: b.wantsPNG) : nil, elements: text)
     }
 
     private func handle(_ call: ToolCall) async throws -> ToolResult {

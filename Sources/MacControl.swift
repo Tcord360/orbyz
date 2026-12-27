@@ -84,13 +84,18 @@ final class MacControl {
         return (try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg))?.dataProvider?.data as Data?
     }
 
-    func screenshot(_ filter: SCContentFilter, maxWidth: Int, png: Bool) async throws -> Data {
+    func capture(_ filter: SCContentFilter, width: Double) async throws -> CGImage {
         let cfg = SCStreamConfiguration()
-        let scale = min(1, Double(maxWidth) / bounds.width)
+        let scale = width / bounds.width
         cfg.width = Int(bounds.width * scale)
         cfg.height = Int(bounds.height * scale)
         cfg.showsCursor = true
-        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+        return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+    }
+
+    func screenshot(_ filter: SCContentFilter, maxWidth: Int, png: Bool) async throws -> Data {
+        let image = try await capture(filter, width: min(bounds.width, Double(maxWidth)))
+        if png, let d = smallPNG(image) { return d }
         let rep = NSBitmapImageRep(cgImage: image)
         guard let data = png ? rep.representation(using: .png, properties: [:]) : rep.representation(using: .jpeg, properties: [.compressionFactor: 0.8])
         else { throw ControlError("Could not encode the screenshot") }

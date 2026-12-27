@@ -16,6 +16,8 @@ final class AppSettings: ObservableObject {
     @Published var alwaysListen: Bool { didSet { d.set(alwaysListen, forKey: "alwaysListen") } }
     /// With voiceMode: the user can talk through an answer.
     @Published var interrupt: Bool { didSet { d.set(interrupt, forKey: "interrupt") } }
+    /// Send the screen as text, and a picture only when that is not enough.
+    @Published var textFirst: Bool { didSet { d.set(textFirst, forKey: "textFirst"); if textFirst { Task { @MainActor in ScreenText.prepare() } } } }
     @Published var speechLanguage: String { didSet { d.set(speechLanguage, forKey: "speechLanguage") } }
     @Published var voiceEngine: VoiceEngine { didSet { d.set(voiceEngine.rawValue, forKey: "voiceEngine") } }
     @Published var localVoice: Int { didSet { d.set(localVoice, forKey: "localVoice") } }
@@ -39,6 +41,7 @@ final class AppSettings: ObservableObject {
         voiceEngine = d.string(forKey: "voiceEngine").flatMap(VoiceEngine.init) ?? .mac
         localVoice = min(max(d.integer(forKey: "localVoice"), 0), LocalTalker.voices.count - 1)
         cloudVoice = d.string(forKey: "cloudVoice") ?? "Kore"
+        textFirst = d.bool(forKey: "textFirst")
         interrupt = d.bool(forKey: "interrupt")
         speechLanguage = d.string(forKey: "speechLanguage") ?? ""
         speakReplies = d.bool(forKey: "speakReplies")
@@ -72,7 +75,7 @@ final class AppSettings: ObservableObject {
     var localIsThisMac: Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(URL(string: LocalBrain.clean(localBase))?.host ?? "") }
 
     func makeBrain() -> Brain {
-        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking) : LocalBrain(base: localBase, model: localModel, fast: localFast)
+        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking, textFirst: textFirst) : LocalBrain(base: localBase, model: localModel, fast: localFast, textFirst: textFirst)
     }
 }
 

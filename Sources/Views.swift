@@ -155,6 +155,9 @@ struct SettingsView: View {
                 VoiceSection(settings: settings, voice: voice, model: voiceModel)
 
                 Section("Control") {
+                    Toggle("Read the screen as text first", isOn: $settings.textFirst)
+                    Text("Faster steps. Your Mac reads the words and buttons itself, and a screenshot is only sent when that isn’t enough.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Ask before every step", isOn: $settings.askEveryStep)
                     Text("When this is off, Orbyz still asks before steps that look risky, such as sending, buying, deleting or using a terminal. It can miss some, so watch it work.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -205,8 +208,10 @@ struct SettingsView: View {
         }
         Section("Gemini model") {
             Picker("Model", selection: $settings.geminiModel) { ForEach(GeminiBrain.models, id: \.self) { Text($0) } }
+                .onChange(of: settings.geminiModel) { if settings.thinking == "minimal", !GeminiBrain.quick.contains(settings.geminiModel) { settings.thinking = "low" } }
             Picker("Thinking", selection: $settings.thinking) {
-                Text("Low (faster)").tag("low"); Text("High (more careful)").tag("high"); Text("Model default").tag("default")
+                if GeminiBrain.quick.contains(settings.geminiModel) { Text("Minimal (fastest, aims less well)").tag("minimal") }
+                Text("Low (faster)").tag("low"); Text("Medium").tag("medium"); Text("High (more careful)").tag("high"); Text("Model default").tag("default")
             }
             Text("Your messages are sent to Google. Screenshots are sent only while Orbyz uses your Mac. On Google’s free tier they may be used to improve its products.")
                 .font(.caption).foregroundStyle(.secondary)

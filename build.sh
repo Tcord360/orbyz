@@ -12,7 +12,7 @@ cp AppIcon.icns "$APP/Contents/Resources/" # drawn by icon.sh
 OBJ=$(mktemp -d); trap 'rm -rf "$OBJ"' EXIT
 # This Mac's processor by default. release.sh builds for both kinds.
 for a in ${ARCHS:-$(uname -m)}; do
-  xcrun swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -target "$a-apple-macosx14.0" -import-objc-header engine/bridge.h Sources/*.swift -o "$OBJ/$a"
+  xcrun swiftc -O -wmo -j "$(sysctl -n hw.ncpu)" -swift-version 5 -target "$a-apple-macosx14.0" -import-objc-header engine/bridge.h Sources/*.swift -o "$OBJ/$a"
 done
 lipo -create "$OBJ"/* -output "$APP/Contents/MacOS/Orbyz"
 cat > "$APP/Contents/Info.plist" <<PLIST

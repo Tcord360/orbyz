@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         voice.talker = { [weak self] in self?.settings.talker }
         settings.$speechLanguage.sink { [weak self] in self?.voice.language = $0 }.store(in: &bag)
         settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
+        if settings.textFirst { ScreenText.prepare() }
         if let history {
             func tidy() { Task.detached(priority: .background) { history.tidy() } }
             tidy()
