@@ -34,9 +34,9 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 Start the server in LM Studio (Developer tab) or open Ollama. The model must support images and tools, with a context length of 16,000 or more.
 
 ## Rebuild
-Run `./build.sh` (needs Xcode), then move the new `Orbyz.app` to Applications, replacing the old one. Builds are signed with the "Deskhand Local Signing" certificate in your login Keychain, so macOS keeps the permissions. Without that certificate, you must allow them again after each build.
+Run `./build.sh` (needs Xcode), then move the new `Orbyz.app` to Applications, replacing the old one. Builds are signed with the "Orbyz Signing" certificate in your login Keychain, so macOS keeps the permissions. Without that certificate, you must allow them again after each build.
 
 Tests: `/Applications/Orbyz.app/Contents/MacOS/Orbyz --selftest rules`, or `gemini-mock http://127.0.0.1:18765` with `python3 tests/mock_gemini.py 18765` running.
 
 ## Release a new version
-Change `VERSION`, commit, then run `./release.sh`. It needs the signing certificate and GitHub's `gh` tool. Installed copies only accept updates signed with the same certificate.
+Change `VERSION`, commit, then run `./release.sh`. It needs the signing certificate and GitHub's `gh` tool. Installed copies only accept updates signed with the same certificate. Back it up: in Keychain Access, export "Orbyz Signing" with its private key as a .p12 file, and never put that file in this repo.

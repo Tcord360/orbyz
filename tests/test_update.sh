@@ -4,7 +4,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); SRV=; trap 'kill $SRV 2>/dev/null; rm -rf "$T"' EXIT
 ditto Orbyz.app "$T/base.app"
-ID=$(security find-identity -p codesigning | awk '/"Deskhand Local Signing"/ {print $2; exit}')
+ID=$(security find-identity -p codesigning | awk '/"Orbyz Signing"/ {print $2; exit}')
 mk() { # name version identity
   mkdir -p "$T/$1/w" "$T/$1/repos/test/test/releases"; ditto "$T/base.app" "$T/$1/w/Orbyz.app"
   plutil -replace CFBundleShortVersionString -string "$2" "$T/$1/w/Orbyz.app/Contents/Info.plist"
