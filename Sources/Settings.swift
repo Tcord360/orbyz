@@ -1,0 +1,88 @@
+import Foundation
+import Security
+
+final class AppSettings: ObservableObject {
+    private let d = UserDefaults.standard
+    @Published var provider: String { didSet { d.set(provider, forKey: "provider") } }
+    @Published var geminiModel: String { didSet { d.set(geminiModel, forKey: "geminiModel") } }
+    @Published var thinking: String { didSet { d.set(thinking, forKey: "thinking") } }
+    @Published var localBase: String { didSet { d.set(localBase, forKey: "localBase") } }
+    @Published var localModel: String { didSet { d.set(localModel, forKey: "localModel") } }
+    @Published var localFast: Bool { didSet { d.set(localFast, forKey: "localFast") } }
+    @Published var askEveryStep: Bool { didSet { d.set(askEveryStep, forKey: "askEveryStep") } }
+    @Published var speakReplies: Bool { didSet { d.set(speakReplies, forKey: "speakReplies") } }
+    @Published var shortcut: Shortcut { didSet { d.set(try? JSONEncoder().encode(shortcut), forKey: "shortcut") } }
+    @Published private(set) var keys: [String]
+
+    init(loadKeys: Bool = true) {
+        provider = d.string(forKey: "provider") ?? "gemini"
+        geminiModel = d.string(forKey: "geminiModel") ?? "gemini-helium"
+        thinking = d.string(forKey: "thinking") ?? "low"
+        localBase = d.string(forKey: "localBase") ?? "http://127.0.0.1:1234/v1"
+        localModel = d.string(forKey: "localModel") ?? ""
+        localFast = d.bool(forKey: "localFast")
+        askEveryStep = d.bool(forKey: "askEveryStep")
+        speakReplies = d.bool(forKey: "speakReplies")
+        shortcut = d.data(forKey: "shortcut").flatMap { try? JSONDecoder().decode(Shortcut.self, from: $0) } ?? .standard
+        keys = loadKeys ? KeyStore().loadOrMigrate() : []
+    }
+
+    /// Returns an error message if saving failed.
+    func addKey(_ k: String) -> String? {
+        let k = k.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty, !keys.contains(k) else { return nil }
+        return save(keys + [k])
+    }
+    func removeKey(_ k: String) -> String? { save(keys.filter { $0 != k }) }
+    private func save(_ new: [String]) -> String? {
+        do { try KeyStore().save(new) } catch { return error.localizedDescription }
+        keys = new
+        return nil
+    }
+
+    var brainID: String { provider == "gemini" ? "g|\(geminiModel)|\(thinking)|\(keys.hashValue)" : "l|\(localBase)|\(localModel)|\(localFast)" }
+    var brainName: String { provider == "gemini" ? geminiModel : (localModel.isEmpty ? "no local model chosen" : localModel) }
+    /// False when a "local" server is really another machine, because screenshots would leave this Mac.
+    var localIsThisMac: Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(URL(string: LocalBrain.clean(localBase))?.host ?? "") }
+
+    func makeBrain() -> Brain {
+        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking) : LocalBrain(base: localBase, model: localModel, fast: localFast)
+    }
+}
+
+/// Keys live in a file that only this user account can read. The Keychain ties an item to one exact build of an app
+/// without a paid Apple developer account, so it would ask for the login password again after every update.
+struct KeyStore {
+    var file = URL.applicationSupportDirectory.appendingPathComponent("Deskhand/gemini-keys.json")
+
+    func load() -> [String]? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode([String].self, from: data)
+    }
+
+    func save(_ keys: [String]) throws {
+        let dir = file.deletingLastPathComponent(), fm = FileManager.default
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // Created private from the start, then swapped in, so the key is never readable by others or half written.
+        let tmp = dir.appendingPathComponent(UUID().uuidString)
+        guard fm.createFile(atPath: tmp.path, contents: try JSONEncoder().encode(keys), attributes: [.posixPermissions: 0o600])
+        else { throw ControlError("The key file could not be written.") }
+        guard rename(tmp.path, file.path) == 0 else { try? fm.removeItem(at: tmp); throw ControlError("The key file could not be written.") }
+        var f = file, v = URLResourceValues()
+        v.isExcludedFromBackup = true
+        try? f.setResourceValues(v)
+    }
+
+    /// First run after version 1.0: move the keys out of the Keychain. macOS asks for permission one last time.
+    func loadOrMigrate() -> [String] {
+        if let keys = load() { return keys }
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Deskhand", kSecAttrAccount as String: "gemini-keys"]
+        var out: CFTypeRef?
+        let status = SecItemCopyMatching(q.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &out)
+        let keys = (out as? Data).flatMap { try? JSONDecoder().decode([String].self, from: $0) } ?? []
+        // Written even when empty or refused, so the question never comes back.
+        let saved = (try? save(keys)) != nil
+        if status == errSecSuccess, saved, load() == keys { SecItemDelete(q as CFDictionary) }
+        return keys
+    }
+}

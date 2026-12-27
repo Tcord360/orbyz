@@ -1,0 +1,38 @@
+# Deskhand
+
+A Mac assistant that sees your screen and uses the mouse and keyboard, with your own Gemini key or a local model.
+
+## Install
+Download `Deskhand.zip` from the latest release, unzip it and move Deskhand to Applications. Needs macOS 14 or newer.
+
+The app is signed with the author's own certificate and is not notarised by Apple, so macOS blocks it the first time. If you trust it, go to System Settings → Privacy & Security and choose Open Anyway, or build it yourself.
+
+To update, open Settings → Updates → Check for updates. Your settings and keys are kept.
+
+## Start
+1. Open Deskhand from Applications or Spotlight.
+2. Allow **Accessibility** and **Screen Recording** when asked, then quit and reopen it.
+3. In Settings, add a Gemini key, or choose a local server and model.
+
+Press Control-Option-Space anywhere for the quick-ask popup; change the shortcut in Settings. The menu bar icon opens the full window.
+
+## Staying in control
+- Press **Esc twice** to stop. Move the mouse to pause.
+- It asks before steps that look risky: sending, buying, deleting, changing system settings, using a terminal or a password manager. The check reads button names, so it can miss some. "Ask before every step" is the strictest setting.
+- It does not type into password fields that macOS marks as such.
+
+## Privacy
+- Gemini: screenshots and on-screen text go to Google while a task runs, sent with `store: false`. Google's terms for your plan still apply.
+- Local server: nothing leaves this Mac if the address is 127.0.0.1.
+- Keys are stored unencrypted in `~/Library/Application Support/Deskhand`, readable only by your user account. Other programs you run could read them, so set a spending limit on the key. Speech is recognised on this Mac.
+
+## Local models
+Start the server in LM Studio (Developer tab) or open Ollama. The model must support images and tools, with a context length of 16,000 or more.
+
+## Rebuild
+Run `./build.sh` (needs Xcode), then move the new `Deskhand.app` to Applications, replacing the old one. Builds are signed with the "Deskhand Local Signing" certificate in your login Keychain, so macOS keeps the permissions. Without that certificate, you must allow them again after each build.
+
+Tests: `/Applications/Deskhand.app/Contents/MacOS/Deskhand --selftest rules`, or `gemini-mock http://127.0.0.1:18765` with `python3 tests/mock_gemini.py 18765` running.
+
+## Release a new version
+Change `VERSION`, commit, then run `./release.sh`. It needs the signing certificate and GitHub's `gh` tool. Keep a backup of the certificate: installed copies only accept updates signed with it.
