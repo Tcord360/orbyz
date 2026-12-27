@@ -5,7 +5,8 @@ cd "$(dirname "$0")"
 V=$(cat VERSION)
 [ -z "$(git status --porcelain)" ] || { echo "Commit your changes first."; exit 1; }
 ARCHS="arm64 x86_64" ./build.sh
-codesign -dvv Deskhand.app 2>&1 | grep -q 'Authority=Deskhand Local Signing' || { echo "Not signed with the Deskhand certificate."; exit 1; }
+SIG=$(codesign -dvv Deskhand.app 2>&1)
+[[ $SIG == *"Authority=Deskhand Local Signing"* ]] || { echo "Not signed with the Deskhand certificate."; exit 1; }
 Deskhand.app/Contents/MacOS/Deskhand --selftest rules >/dev/null
 rm -f Deskhand.zip
 ditto -c -k --keepParent Deskhand.app Deskhand.zip
