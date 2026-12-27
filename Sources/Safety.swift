@@ -27,6 +27,14 @@ enum Safety {
         label.count <= 80 && risky.firstMatch(in: label, range: NSRange(label.startIndex..., in: label)) != nil
     }
 
+    private static let money = try! NSRegularExpression(pattern: "\\b(buy|purchase|pay|order|check ?out|subscribe|transfer|koop|kopen|betaal|betalen|bestel(len)?|kaufen|bezahlen|bestellen|acheter|payer|commander|comprar|pagar)\\b", options: .caseInsensitive)
+    /// Asked even when the user switched the warnings off: money and passwords.
+    static func alwaysAsks(target: UIElementInfo?, focus: UIElementInfo) -> Bool {
+        if vaults.contains(target?.app ?? "") || vaults.contains(focus.app) || focus.subrole == "AXSecureTextField" { return true }
+        guard let l = target?.label, l.count <= 80 else { return false }
+        return money.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) != nil
+    }
+
     static func check(_ name: String, _ args: [String: Any], target: UIElementInfo?, focus: UIElementInfo) -> Gate {
         if ["wait", "take_screenshot", "move", "scroll"].contains(name) { return .allow }
         let app = target?.app.isEmpty == false ? target!.app : focus.app

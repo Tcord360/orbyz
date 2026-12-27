@@ -14,6 +14,7 @@ enum SelfTest {
             case "gemini-mock": return try await drive(GeminiBrain(keys: ["bad-key", "test-key"], model: "gemini-helium", thinking: "low", base: a[1]), rounds: 12)
             case "gemini-text": return try await drive(GeminiBrain(keys: ["test-key"], model: "gemini-helium", thinking: "low", base: a[1], textFirst: true), rounds: 12, list: true)
             case "local": return try await drive(LocalBrain(base: a[1], model: a[2], fast: a.contains("fast")), rounds: a.contains("list") ? 1 : 3, list: a.contains("list"))
+            case "close": return closeButton(to: a[1])
             case "render": render(to: a[1]); return true
             case "perms": // launch with `open` so macOS judges the app itself, not the terminal
                 try "accessibility=\(MacControl.canControl) screen=\(MacControl.canSee) version=\(Updater.version)".write(toFile: a[1], atomically: true, encoding: .utf8); return true
@@ -130,6 +131,39 @@ enum SelfTest {
     }
 
     /// Draws the windows to PNG files, for checking the layout.
+    /// Clicks around the close button, big orb and small corner, to see how far off still counts.
+    static func closeButton(to dir: String) -> Bool {
+        _ = NSApplication.shared; NSApp.setActivationPolicy(.accessory)
+        var good = true
+        for corner in [false, true] {
+            var closed = 0
+            let st = OrbState(), set = AppSettings(loadKeys: false, defaults: UserDefaults(suiteName: "local.deskhand.app.test")!)
+            set.voiceMode = false; st.open = true; st.corner = corner; st.asked = "How tall is the Eiffel Tower?"; st.answer = "About 330 metres."
+            let h = NSHostingView(rootView: OrbCard(state: st, agent: Agent(settings: set), settings: set, voice: Voice(), act: OrbActions(close: { closed += 1 })))
+            let w = NSWindow(contentRect: NSRect(origin: NSPoint(x: -3000, y: 0), size: OrbCard.window), styleMask: [.borderless], backing: .buffered, defer: false)
+            h.sizingOptions = []; w.contentView = h; w.orderFrontRegardless()
+            RunLoop.current.run(until: Date().addingTimeInterval(1.2))
+            func click(_ x: Double, _ y: Double) -> Bool { // from the top left
+                let was = closed
+                func event(_ t: NSEvent.EventType) -> NSEvent { NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: OrbCard.window.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)! }
+                NSApp.postEvent(event(.leftMouseUp), atStart: false) // already waiting, for views that follow the mouse themselves
+                w.sendEvent(event(.leftMouseDown))
+                while let e = NSApp.nextEvent(matching: .leftMouseUp, until: Date().addingTimeInterval(0.01), inMode: .default, dequeue: true) { w.sendEvent(e) }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+                return closed > was
+            }
+            let middle = corner ? (x: 466.0, y: 54.0) : (x: 442.0, y: 58.0)
+            let xs = stride(from: middle.x - 40, to: 490, by: 4).filter { click($0, middle.y) }, ys = stride(from: 30.0, to: 100, by: 4).filter { click(middle.x, $0) }
+            let wide = (xs.max() ?? 0) - (xs.min() ?? 0), high = (ys.max() ?? 0) - (ys.min() ?? 0)
+            if wide < 32 || high < 32 { good = false }
+            print(corner ? "corner:" : "big orb:", "close reacts over \(Int(wide)) x \(Int(high)) points")
+            let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!; h.cacheDisplay(in: h.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: dir + "/close-\(corner).png"))
+            w.orderOut(nil)
+        }
+        print(good ? "PASS" : "FAIL", "close button"); return good
+    }
+
     static func render(to dir: String) {
         _ = NSApplication.shared
         let settings = AppSettings(loadKeys: false)
@@ -251,6 +285,18 @@ enum SelfTest {
             if got != kind { ok = false }
             print(got == kind ? "ok  " : "FAIL", name, "->", got)
         }
+        let plain = info("AXTextField")
+        for (label, app, want) in [("Send", "com.apple.MobileSMS", false), ("Verwijderen", "a", false), ("Buy now", "a", true), ("Betalen", "a", true), ("Save", "com.apple.Passwords", true)] {
+            let got = Safety.alwaysAsks(target: info("AXButton", label, app), focus: plain)
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", "without asking: \(label) ->", got ? "still asks" : "goes on")
+        }
+        for text in [false, true] {
+            let a = taskRules(text: text, free: false), b = taskRules(text: text, free: true)
+            let good = a.contains("wait for a clear yes") && !b.contains("wait for a clear yes") && b.contains("does not want to be asked") && (text == b.contains("screen as text"))
+            if !good { ok = false }
+            print(good ? "ok  " : "FAIL", "instructions, text \(text)")
+        }
         let apps = ["safari": "Safari", "calculator": "Calculator", "notes": "Notes", "settings": "System Settings"]
         for (say, want) in [("Open Safari.", "open_app Safari"), ("Can you open the Calculator app please?", "open_app Calculator"), ("quit Notes", "quit_app Notes"),
                             ("Open Settings", "open_app System Settings"), ("Open YouTube", "open_url https://youtube.com"), ("go to wikipedia.org", "open_url https://wikipedia.org"),
@@ -262,7 +308,6 @@ enum SelfTest {
         let patience = Voice.patience("how tall is it") == 1 && Voice.patience("open notes and") == 1.5 && Voice.patience("what") == 1.5
         if !patience { ok = false }
         print(patience ? "ok  " : "FAIL", "patience")
-        let plain = info("AXTextField")
         expect("allow", "click Search", Safety.check("click", [:], target: info("AXButton", "Search"), focus: plain))
         expect("confirm", "click Send", Safety.check("click", [:], target: info("AXButton", "Send"), focus: plain))
         expect("confirm", "click Verwijderen", Safety.check("click", [:], target: info("AXButton", "Verwijderen"), focus: plain))

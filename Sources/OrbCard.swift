@@ -18,6 +18,16 @@ struct OrbActions {
     var resized: (CGSize) -> Void = { _ in }
 }
 
+/// Much easier to hit than the small symbol, and it lights up when the mouse is on it.
+private struct BigTarget: ViewModifier {
+    @State private var on = false
+    func body(content: Content) -> some View {
+        content.font(.system(size: 14, weight: .semibold)).frame(width: 44, height: 44)
+            .background(Circle().fill(.white.opacity(on ? 0.16 : 0)).padding(5))
+            .contentShape(Rectangle()).onHover { on = $0 }
+    }
+}
+
 /// The black card with the orb. One view for every situation, so it can change shape instead of being swapped.
 struct OrbCard: View {
     static let window = NSSize(width: 520, height: 700)
@@ -79,7 +89,7 @@ struct OrbCard: View {
         .background(.black, in: shape)
         .overlay(shape.strokeBorder(.white.opacity(0.1)))
         .clipShape(shape)
-        .overlay(alignment: .topTrailing) { if !state.corner { corners.padding(18) } }
+        .overlay(alignment: .topTrailing) { if !state.corner { corners.padding(6) } }
         .contentShape(shape)
         .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { _ in act.drag(false) }.onEnded { _ in act.drag(true) })
         .shadow(color: .black.opacity(0.45), radius: 16, y: 6)
@@ -114,9 +124,9 @@ struct OrbCard: View {
     }
 
     private var corners: some View {
-        HStack(spacing: 14) {
-            Button(action: act.openChat) { Image(systemName: "macwindow") }.help("Open the full chat").accessibilityLabel("Open the full chat")
-            Button(action: act.close) { Image(systemName: "xmark") }.help("Close").accessibilityLabel("Close")
+        HStack(spacing: 0) {
+            Button(action: act.openChat) { Image(systemName: "macwindow").modifier(BigTarget()) }.help("Open the full chat").accessibilityLabel("Open the full chat")
+            Button(action: act.close) { Image(systemName: "xmark").modifier(BigTarget()) }.help("Close").accessibilityLabel("Close")
         }
         .buttonStyle(.plain).foregroundStyle(.white.opacity(hovering || answered ? 0.75 : 0.35))
     }
@@ -174,7 +184,7 @@ struct OrbCard: View {
                 if answered {
                     HStack(alignment: .top) {
                         Text(state.asked).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                        if state.corner { Spacer(minLength: 4); corners }
+                        if state.corner { Spacer(minLength: 4); corners.padding(-12) }
                     }
                     ScrollView {
                         Text(state.answer).foregroundStyle(state.failed ? Color(red: 1, green: 0.5, blue: 0.45) : .white).textSelection(.enabled)
@@ -187,7 +197,7 @@ struct OrbCard: View {
                 if let n = voice.speechNote { Text(n).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 HStack(alignment: .top) {
                     input(answered ? "Ask a follow-up" : "Ask or give a task")
-                    if state.corner, !answered { Spacer(minLength: 4); corners }
+                    if state.corner, !answered { Spacer(minLength: 4); corners.padding(-12) }
                 }
             }
         }

@@ -48,6 +48,15 @@ private let textRules = rules.replacingOccurrences(of: "across the screenshot", 
 - After each action you get the screen as text: controls, then other text, all with the coordinates of their middle. This is normally enough. \
 Call take_screenshot only when you need to see something that text cannot tell you, such as an icon, picture, colour or layout, or when a step did not work.
 """)
+private let careful = "- Before anything hard to undo (sending, posting, buying, deleting, accepting terms, changing settings), prepare everything, then call ask_user and wait for a clear yes, unless the user's request already stated exactly that action."
+/// What the model is told, depending on the user's settings.
+func taskRules(text: Bool, free: Bool) -> String {
+    let r = text ? textRules : rules
+    return !free ? r : r.replacingOccurrences(of: careful, with: """
+- The user does not want to be asked for permission. If their request includes sending, posting, deleting or changing something, just do it, without ask_user. \
+Do exactly what they asked and nothing beyond it. Only call ask_user before paying or buying, or when you cannot tell who or what they mean.
+""")
+}
 private let look: (String, String, [String: Any]) = ("take_screenshot", "See the screen as a picture. Slow, so only when the text is not enough.", object([:], []))
 
 func chatRules() -> String { """
@@ -131,10 +140,10 @@ final class GeminiBrain: Brain {
     private var keyIndex = 0
     private var history: [[String: Any]] = []
 
-    let textFirst: Bool
+    let textFirst: Bool, free: Bool
 
-    init(keys: [String], model: String, thinking: String, base: String = "https://generativelanguage.googleapis.com", textFirst: Bool = false) {
-        self.textFirst = textFirst
+    init(keys: [String], model: String, thinking: String, base: String = "https://generativelanguage.googleapis.com", textFirst: Bool = false, free: Bool = false) {
+        (self.textFirst, self.free) = (textFirst, free)
         (self.keys, self.model, self.thinking, self.base) = (keys, model, thinking, base)
     }
 
@@ -192,7 +201,7 @@ final class GeminiBrain: Brain {
         // Documented for 3.5 Flash-Lite and later.
         if model != "gemini-3-flash-preview" { computer["enable_prompt_injection_detection"] = true }
         var body: [String: Any] = [
-            "model": model, "store": false, "system_instruction": textFirst ? textRules : rules, "input": attempt,
+            "model": model, "store": false, "system_instruction": taskRules(text: textFirst, free: free), "input": attempt,
             "tools": (textFirst ? [] : [computer]) + (textFirst ? actions + [look] + sharedTools : sharedTools).map { ["type": "function", "name": $0.0, "description": $0.1, "parameters": $0.2] }]
         if thinking != "default" { body["generation_config"] = ["thinking_level": thinking] }
         let (reply, steps) = try parse(try await post(body))
@@ -273,10 +282,10 @@ final class GeminiBrain: Brain {
 final class LocalBrain: Brain {
     let maxImageWidth = 1280, elementLimit = 40, wantsPNG = false
     private let base: String, model: String, fast: Bool
-    private lazy var messages: [[String: Any]] = [["role": "system", "content": textFirst ? textRules : rules]]
-    let textFirst: Bool
+    private lazy var messages: [[String: Any]] = [["role": "system", "content": taskRules(text: textFirst, free: free)]]
+    let textFirst: Bool, free: Bool
 
-    init(base: String, model: String, fast: Bool, textFirst: Bool = false) { self.textFirst = textFirst; self.base = LocalBrain.clean(base); self.model = model; self.fast = fast }
+    init(base: String, model: String, fast: Bool, textFirst: Bool = false, free: Bool = false) { self.textFirst = textFirst; self.free = free; self.base = LocalBrain.clean(base); self.model = model; self.fast = fast }
 
     static func clean(_ s: String) -> String {
         var b = s.trimmingCharacters(in: .whitespacesAndNewlines)

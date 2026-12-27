@@ -159,7 +159,9 @@ struct SettingsView: View {
                     Text("Faster steps. Your Mac reads the words and buttons itself, and a screenshot is only sent when that isn’t enough.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Ask before every step", isOn: $settings.askEveryStep)
-                    Text("When this is off, Orbyz still asks before steps that look risky, such as sending, buying, deleting or using a terminal. It can miss some, so watch it work.")
+                    Toggle("Work without asking first", isOn: $settings.noWarnings)
+                    Text(settings.noWarnings ? "Orbyz sends, deletes, changes settings and uses the terminal without asking. Mistakes may be impossible to undo. It still asks about purchases and passwords, and when Google requires it."
+                        : "Orbyz asks before steps that look risky, such as sending, buying, deleting or using a terminal. It can miss some, so watch it work.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Read answers aloud", isOn: $settings.speakReplies)
                 }

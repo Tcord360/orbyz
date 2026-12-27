@@ -197,7 +197,7 @@ final class Agent: ObservableObject {
         var reasons: [String] = [], acknowledged = false
         switch Safety.check(call.name, call.args, target: target, focus: focus) {
         case .allow: break
-        case .confirm(let r): reasons.append(r)
+        case .confirm(let r): if !settings.noWarnings || Safety.alwaysAsks(target: target, focus: focus) { reasons.append(r) }
         case .refuse(let r): return ToolResult(call: call, note: "Not done: \(r)")
         }
         if let d = call.args["safety_decision"] as? [String: Any] {

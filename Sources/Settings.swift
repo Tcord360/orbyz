@@ -9,7 +9,9 @@ final class AppSettings: ObservableObject {
     @Published var localBase: String { didSet { d.set(localBase, forKey: "localBase") } }
     @Published var localModel: String { didSet { d.set(localModel, forKey: "localModel") } }
     @Published var localFast: Bool { didSet { d.set(localFast, forKey: "localFast") } }
-    @Published var askEveryStep: Bool { didSet { d.set(askEveryStep, forKey: "askEveryStep") } }
+    @Published var askEveryStep: Bool { didSet { d.set(askEveryStep, forKey: "askEveryStep"); if askEveryStep, noWarnings { noWarnings = false } } }
+    /// Sends, deletes and so on without asking first. Money and passwords are still asked about.
+    @Published var noWarnings: Bool { didSet { d.set(noWarnings, forKey: "noWarnings"); if noWarnings, askEveryStep { askEveryStep = false } } }
     /// The orb listens as soon as it opens, and has no text field.
     @Published var voiceMode: Bool { didSet { d.set(voiceMode, forKey: "voiceMode") } }
     /// With voiceMode: the microphone stays on for as long as the orb is open.
@@ -35,6 +37,7 @@ final class AppSettings: ObservableObject {
         localBase = d.string(forKey: "localBase") ?? "http://127.0.0.1:1234/v1"
         localModel = d.string(forKey: "localModel") ?? ""
         localFast = d.bool(forKey: "localFast")
+        noWarnings = d.bool(forKey: "noWarnings")
         askEveryStep = d.bool(forKey: "askEveryStep")
         voiceMode = d.bool(forKey: "voiceMode")
         alwaysListen = d.bool(forKey: "alwaysListen")
@@ -75,7 +78,7 @@ final class AppSettings: ObservableObject {
     var localIsThisMac: Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(URL(string: LocalBrain.clean(localBase))?.host ?? "") }
 
     func makeBrain() -> Brain {
-        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking, textFirst: textFirst) : LocalBrain(base: localBase, model: localModel, fast: localFast, textFirst: textFirst)
+        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking, textFirst: textFirst, free: noWarnings) : LocalBrain(base: localBase, model: localModel, fast: localFast, textFirst: textFirst, free: noWarnings)
     }
 }
 
