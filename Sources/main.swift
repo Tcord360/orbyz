@@ -13,6 +13,12 @@ final class FirstClickView<V: View>: NSHostingView<V> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// Without a Dock icon there is nothing to minimise into, so the window just goes away. The menu bar brings it back.
+final class ChatWindow: NSWindow {
+    var dockless: () -> Bool = { false }
+    override func miniaturize(_ sender: Any?) { if dockless() { orderOut(sender) } else { super.miniaturize(sender) } }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let settings: AppSettings
@@ -35,10 +41,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         NSApp.mainMenu = makeMenu()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 580),
+        window = ChatWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 580),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Orbyz"
         window.isReleasedWhenClosed = false
+        (window as? ChatWindow)?.dockless = { [weak self] in self?.settings.hideDock == true }
         window.contentView = NSHostingView(rootView: MainView(agent: agent, settings: settings, voice: voice, updater: updater))
         window.center()
         window.setFrameAutosaveName("main")
@@ -53,9 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
         settings.$hideDock.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] hide in
             guard let self else { return }
-            let open = self.window.isVisible
+            let open = self.window.isVisible || self.window.isMiniaturized
+            if self.window.isMiniaturized { self.window.deminiaturize(nil) }
             NSApp.setActivationPolicy(hide ? .accessory : .regular)
-            if open { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.show() } } // macOS puts the windows of an app away when it leaves the Dock
+            if open { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.show() } }
+            // macOS puts the windows of an app away when it leaves the Dock
         }.store(in: &bag)
         if settings.textFirst { ScreenText.prepare() }
         if let history {

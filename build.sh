@@ -24,7 +24,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>Orbyz</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
+<key>LSUIElement</key><true/>
+  <key>CFBundleShortVersionString</key><string>$(cat VERSION)</string>
 <key>CFBundleVersion</key><string>$(cat VERSION)</string>
 <key>OrbyzRepo</key><string>$(cat REPO)</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

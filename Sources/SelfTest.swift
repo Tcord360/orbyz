@@ -211,13 +211,22 @@ enum SelfTest {
         }
         d.muted = true
         await wait(1.2)
+        /// The icons that are really in the Dock now.
+        func tiles() -> String {
+            guard let p = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first?.processIdentifier else { return "no Dock" }
+            func get(_ e: AXUIElement, _ k: String) -> AnyObject? { var v: AnyObject?; AXUIElementCopyAttributeValue(e, k as CFString, &v); return v }
+            let lists = get(AXUIElementCreateApplication(p), kAXChildrenAttribute) as? [AXUIElement] ?? []
+            let all = lists.flatMap { get($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }.map { "\(get($0, kAXTitleAttribute) as? String ?? "")/\(get($0, kAXSubroleAttribute) as? String ?? "")" }
+            return "\(all.count) icons, Orbyz: \(all.filter { $0.hasPrefix("Orbyz") })"
+        }
+        if CommandLine.arguments.contains("tiles") { out = tiles(); try? out.write(toFile: dir + "/tiles.txt", atomically: true, encoding: .utf8); exit(0) }
         if CommandLine.arguments.contains("dock") {
-            func note(_ s: String) { out += "\(s): in Dock=\(NSRunningApplication.current.activationPolicy == .regular) chat visible=\(d.window.isVisible) front=\(d.window.isKeyWindow) menu bar icon=\(d.statusItem.isVisible)\n" }
+            func note(_ s: String) { out += "\(s): in Dock=\(NSRunningApplication.current.activationPolicy == .regular) chat visible=\(d.window.isVisible) front=\(d.window.isKeyWindow) menu bar icon=\(d.statusItem.isVisible) | \(tiles())\n" }
             d.settings.hideDock = false; await wait(0.8); note("off")
-            d.settings.hideDock = true; await wait(1.2); note("on")
+            d.settings.hideDock = true; await wait(1.2); note("on"); await wait(3); note("on, 3 s later")
             d.window.close(); await wait(0.4); d.openOrb(); await wait(0.8); out += "orb open=\(d.state.open) typing=\(d.panel.isKeyWindow)\n"
             d.submit("bye"); await wait(0.6); d.show(); await wait(0.6); note("chat opened again")
-            d.window.miniaturize(nil); await wait(1.2); d.show(); await wait(1.2); note("after minimising")
+            d.window.miniaturize(nil); await wait(1.2); note("minimised"); out += "in the Dock as a window=\(d.window.isMiniaturized)\n"; d.show(); await wait(1.2); note("back")
             d.settings.hideDock = false; await wait(1.2); note("off again")
             try? out.write(toFile: dir + "/dock.txt", atomically: true, encoding: .utf8); exit(0)
         }
