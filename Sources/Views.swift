@@ -144,6 +144,9 @@ struct SettingsView: View {
                         Text("The orb stays open and keeps listening until you close it, except while it talks. Anything it hears nearby is treated as a request and sent to your model.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Toggle("Only close when I say so", isOn: $settings.stayOpen)
+                    Text("The orb never closes by itself. Click elsewhere and it waits in the corner. Close it with ×, Esc or your shortcut, or say or type “close” or “goodbye”.")
+                        .font(.caption).foregroundStyle(.secondary)
                     if Voice.languages.count > 1 {
                         Picker("I speak", selection: $settings.speechLanguage) {
                             Text("Same as this Mac").tag("")

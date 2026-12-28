@@ -211,6 +211,20 @@ enum SelfTest {
         }
         d.muted = true
         await wait(1.2)
+        if CommandLine.arguments.contains("stay") {
+            for on in [false, true] {
+                d.settings.voiceMode = false; d.settings.stayOpen = on
+                d.openOrb(); await wait(0.8)
+                NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: d.panel); await wait(1.2) // clicked elsewhere
+                out += "switch \(on): after clicking away open=\(d.state.open) corner=\(d.state.corner)\n"
+                if d.state.open { d.submit("Goodbye"); await wait(0.6); out += "after goodbye open=\(d.state.open) visible=\(d.panel.isVisible)\n" }
+                d.openOrb(); d.submit("hide Finder"); await wait(3) // done directly
+                out += "switch \(on): after a direct command open=\(d.state.open) corner=\(d.state.corner)\n"
+                if d.state.open { d.submit("close"); await wait(0.6) }
+            }
+            d.settings.stayOpen = false
+            try? out.write(toFile: dir + "/stay.txt", atomically: true, encoding: .utf8); exit(0)
+        }
         d.openOrb(); await wait(1.2); await shot("1-open")
         d.state.asked = "Open Calculator"; d.agent.pretend(.thinking, "Looking at the screen…", controlling: true)
         d.controlStarted()
@@ -296,6 +310,10 @@ enum SelfTest {
             let good = a.contains("wait for a clear yes") && !b.contains("wait for a clear yes") && b.contains("does not want to be asked") && (text == b.contains("screen as text"))
             if !good { ok = false }
             print(good ? "ok  " : "FAIL", "instructions, text \(text)")
+        }
+        for (say, want) in [("Goodbye!", true), ("Okay, close please.", true), ("Orbyz, that’s all, thanks", true), ("Sluit af", true), ("Close Safari", false), ("How do I say goodbye in French?", false), ("thanks", false), ("quit Notes", false)] {
+            if Goodbye.said(say) != want { ok = false }
+            print(Goodbye.said(say) == want ? "ok  " : "FAIL", "goodbye: \(say)")
         }
         let apps = ["safari": "Safari", "calculator": "Calculator", "notes": "Notes", "settings": "System Settings"]
         for (say, want) in [("Open Safari.", "open_app Safari"), ("Can you open the Calculator app please?", "open_app Calculator"), ("quit Notes", "quit_app Notes"),

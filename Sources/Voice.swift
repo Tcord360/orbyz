@@ -435,6 +435,17 @@ struct Barge {
 }
 
 /// What the user says while a task is paused.
+/// The user sends the orb away. Only when that is all they say, so "close Safari" still goes to the model.
+enum Goodbye {
+    private static let words: Set<String> = ["close", "exit", "goodbye", "good bye", "bye", "bye bye", "go away", "dismiss", "close yourself", "you can go", "you can close", "that's all", "that is all",
+                                             "sluit", "sluiten", "sluit af", "doei", "tot ziens", "ga weg", "dat is alles", "dat was alles", "je mag gaan"]
+    private static let polite: Set<Substring> = ["orbyz", "hey", "ok", "okay", "please", "now", "thanks", "alsjeblieft", "nu", "oké", "bedankt"]
+    static func said(_ s: String) -> Bool {
+        let w = s.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && $0 != "'" }
+        return w.count <= 6 && words.contains(w.filter { !polite.contains($0) }.joined(separator: " "))
+    }
+}
+
 enum PauseCommand {
     case resume, stop, pause
     private static func has(_ words: String, _ s: String) -> Bool { s.range(of: "\\b(\(words))\\b", options: [.regularExpression, .caseInsensitive]) != nil }

@@ -130,7 +130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panel.contentView = host
         NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification, object: panel).sink { [weak self] _ in
             guard let self, self.state.answer.isEmpty, !self.state.corner, !self.agent.running, !self.voice.requesting else { return }
-            if self.always { self.tuck() } else { self.closeOrb() } // an answer stays until it is closed
+            if self.stays { self.tuck() } else { self.closeOrb() } // an answer stays until it is closed
         }.store(in: &bag)
     }
 
@@ -176,6 +176,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The microphone stays on for as long as the orb is open.
     private var always: Bool { settings.voiceMode && settings.alwaysListen }
 
+    private var stays: Bool { always || settings.stayOpen }
+
     private func listen() { voice.hear(forever: always) { [weak self] in if !$0.isEmpty { self?.submit($0) } } }
 
     func answerAloud(_ text: String) {
@@ -200,12 +202,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         move(to: cornerFrame(OrbCard.window))
     }
 
-    private func submit(_ raw: String) {
+    func submit(_ raw: String) {
         let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
         state.text = ""
         if agent.question != nil { agent.answer(t); return }
         guard !agent.running else { return }
+        if Goodbye.said(t) { closeOrb(); return }
         voice.stop(); voice.hush()
         state.asked = t; state.answer = ""
         fromOrb = true
@@ -246,10 +249,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             panel.wantsKeyboard = true // available again, but not taken: the user may be typing elsewhere
             if agent.wasDirect, !state.failed {
                 // The app that just opened gets the keyboard, and the orb leaves by itself.
-                if always { tuck(); releaseKeyboard(); listenOn(); return }
+                if stays { tuck(); releaseKeyboard(); listenOn(); return }
                 releaseKeyboard()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [self] in
-                    if state.answer == text, !agent.running, !voice.listening { closeOrb() }
+                    if state.answer == text, !agent.running, !voice.listening, !stays { closeOrb() }
                 }
                 return
             }

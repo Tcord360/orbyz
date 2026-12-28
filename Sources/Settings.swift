@@ -16,6 +16,8 @@ final class AppSettings: ObservableObject {
     @Published var voiceMode: Bool { didSet { d.set(voiceMode, forKey: "voiceMode") } }
     /// With voiceMode: the microphone stays on for as long as the orb is open.
     @Published var alwaysListen: Bool { didSet { d.set(alwaysListen, forKey: "alwaysListen") } }
+    /// The orb never leaves by itself, only when the user closes it or says goodbye.
+    @Published var stayOpen: Bool { didSet { d.set(stayOpen, forKey: "stayOpen") } }
     /// With voiceMode: the user can talk through an answer.
     @Published var interrupt: Bool { didSet { d.set(interrupt, forKey: "interrupt") } }
     /// Send the screen as text, and a picture only when that is not enough.
@@ -45,6 +47,7 @@ final class AppSettings: ObservableObject {
         localVoice = min(max(d.integer(forKey: "localVoice"), 0), LocalTalker.voices.count - 1)
         cloudVoice = d.string(forKey: "cloudVoice") ?? "Kore"
         textFirst = d.bool(forKey: "textFirst")
+        stayOpen = d.bool(forKey: "stayOpen")
         interrupt = d.bool(forKey: "interrupt")
         speechLanguage = d.string(forKey: "speechLanguage") ?? ""
         speakReplies = d.bool(forKey: "speakReplies")
