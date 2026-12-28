@@ -16,6 +16,7 @@ final class Agent: ObservableObject {
     @Published var question: String?
 
     let mac = MacControl()
+    let blender = Blender()
     let settings: AppSettings
     /// Called when a task starts using the Mac. Plain questions never do.
     var onControl: () -> Void = {}
@@ -96,6 +97,14 @@ final class Agent: ObservableObject {
         let brain = settings.makeBrain()
         let reply = try await brain.chat(prompt)
         try Task.checkCancellation()
+        if let c = reply.calls.first(where: { $0.name == "make_3d_model" }), let what = c.args["task"] as? String {
+            status = "Modelling in Blender…"
+            log.append(LogLine(kind: .step, text: "Make in Blender: \(what)"))
+            let file = try await blender.make(what, change: c.args["change_last"] as? Bool == true) { try await brain.write($0, $1) }
+            try Task.checkCancellation()
+            blender.show(file)
+            return reply.text.isEmpty ? "It’s open in Blender. I saved it as \(file.deletingPathExtension().lastPathComponent)." : reply.text
+        }
         let direct = reply.calls.filter { directTools.contains($0.name) }
         var did: [String] = []
         for c in direct {
@@ -164,7 +173,9 @@ final class Agent: ObservableObject {
         }
         let big = try await mac.capture(filter, width: min(mac.bounds.width * 2, 2560))
         let words = await Task.detached { ScreenText.read(big) }.value
-        let (text, enough) = ScreenText.merge(await list, words)
+        let controls = await list, (text, some) = ScreenText.merge(controls, words)
+        // Apps such as Blender and games draw everything themselves: without a picture the model would be guessing.
+        let enough = some && controls.split(separator: "\n").count > 4
         // A picture only when words are not enough: asked for, hardly any text, or the last steps seem to have done nothing.
         let stuck = text == lastScreen && calls.contains { !["wait", "ask_user"].contains($0.name) }
         lastScreen = text

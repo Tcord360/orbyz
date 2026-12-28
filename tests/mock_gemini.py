@@ -55,7 +55,7 @@ class H(BaseHTTPRequestHandler):
         if b["tools"][-1].get("name") == "use_computer":  # plain chat
             if b["generation_config"] != {"thinking_level": "minimal"}: return self.out(400, {"error": {"message": "chat should think little"}})
             text = json.dumps(b["input"])
-            if "image" in text or len(b["tools"]) != 5 or b["store"] is not False: return self.out(400, {"error": {"message": "chat must not send images"}})
+            if "image" in text or len(b["tools"]) not in (5, 6) or b["store"] is not False: return self.out(400, {"error": {"message": "chat must not send images"}})
             pick = next((t for w, t in (("Safari", "open_app"), ("YouTube", "open_url"), ("Claude", "hide_app"), ("wikipedia", "open_url"), ("Calculator", "use_computer"), ("Notes", "use_computer")) if w in text), None)
             step = {"type": "function_call", "id": "u", "name": pick, "arguments": {}} if pick else {"type": "model_output", "content": [{"type": "text", "text": "Paris."}]}
             return self.out(200, {"status": "completed", "steps": [step]})

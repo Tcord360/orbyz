@@ -31,6 +31,7 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 - Turn on "Hide from the Dock" to keep Orbyz only in the menu bar.
 - Turn on "Only close when I say so" to keep the orb open until you close it or say "goodbye".
 - Turn on "Work without asking first" to let Orbyz send, delete and change things without a warning. It still asks about purchases and passwords, and when Google requires it.
+- With Blender installed, ask for a 3D model and Orbyz writes one script for it, instead of clicking through Blender. Models are saved in "Orbyz Models" in your home folder.
 - Turn on "Read the screen as text first" for faster steps: a screenshot is only sent when the text is not enough. Google's own computer-use safety checks need screenshots, so in this mode only the checks built into Orbyz apply.
 - Turn on "Interrupt by talking" in Settings to talk through an answer. Say "stop" to only silence it.
 - Under Settings → Voice, choose who reads answers aloud: this Mac's voice, an AI voice on this Mac (one 122 MB download, works offline, 31 languages) or an AI voice from Google with your Gemini key.

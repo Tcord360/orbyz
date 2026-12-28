@@ -179,7 +179,7 @@ struct OrbCard: View {
         VStack(alignment: state.corner || answered ? .leading : .center, spacing: 8) {
             if agent.running {
                 Text(state.asked).foregroundStyle(.white.opacity(0.75)).lineLimit(3).multilineTextAlignment(.center)
-                Text("Thinking…").font(.callout).foregroundStyle(.secondary)
+                Text(agent.status.isEmpty ? "Thinking…" : agent.status).font(.callout).foregroundStyle(.secondary)
             } else {
                 if answered {
                     HStack(alignment: .top) {

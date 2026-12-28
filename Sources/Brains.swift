@@ -18,6 +18,8 @@ protocol Brain: AnyObject {
     var textFirst: Bool { get }
     /// A plain answer, without seeing the screen. May ask for `use_computer` instead.
     func chat(_ text: String) async throws -> Reply
+    /// Text in, text out: for writing something long, such as a script.
+    func write(_ system: String, _ text: String) async throws -> String
     func ask(_ text: String, _ o: Observation) async throws -> Reply
     func report(_ results: [ToolResult], _ o: Observation) async throws -> Reply
 }
@@ -78,7 +80,10 @@ private let useComputer: (String, String, [String: Any]) = (
 let directTools: Set<String> = ["open_app", "open_url", "quit_app", "hide_app"]
 private let remaining: [String: Any] = ["type": "string", "description":
     "What the user still wants done after it is open, such as calculating, typing, playing or clicking something. Empty if opening it was all they asked."]
-private let chatTools: [(String, String, [String: Any])] = [
+private let chatTools: [(String, String, [String: Any])] = (Blender.app == nil ? [] : [
+    ("make_3d_model", "Make a 3D model in Blender, or change the one made with this tool before. Use this for every request to model or build something in 3D. Never click through Blender for that.",
+     object(["task": ["type": "string", "description": "What to make or change, with every detail the user gave."], "change_last": ["type": "boolean"]], ["task", "change_last"])),
+]) + [
     ("open_app", "Open or switch to a Mac app, by its full name.", object(["app_name": string, "remaining_task": remaining], ["app_name", "remaining_task"])),
     ("open_url", "Open a web address in the default browser. For a search, use the site's search address.", object(["url": string, "remaining_task": remaining], ["url", "remaining_task"])),
     ("quit_app", "Quit an app normally. It can still ask to save.", object(["app_name": string], ["app_name"])),
@@ -168,6 +173,13 @@ final class GeminiBrain: Brain {
         let level = thinking == "low" && Self.quick.contains(model) ? "minimal" : thinking
         if level != "default" { body["generation_config"] = ["thinking_level": level] }
         return try parse(try await post(body)).0
+    }
+
+    func write(_ system: String, _ text: String) async throws -> String {
+        var body: [String: Any] = ["model": model, "store": false, "system_instruction": system,
+                                   "input": [["type": "user_input", "content": [["type": "text", "text": text]]]]]
+        if thinking != "default" { body["generation_config"] = ["thinking_level": thinking == "minimal" ? "low" : thinking] }
+        return try parse(try await post(body)).0.text
     }
 
     func ask(_ text: String, _ o: Observation) async throws -> Reply {
@@ -264,7 +276,7 @@ final class GeminiBrain: Brain {
             let start = Date()
             do {
                 let r = try await send(req), u = r["usage"].map { "\($0)".split(whereSeparator: \.isWhitespace).joined(separator: " ") } ?? "?"
-                speed.notice("\(Date().timeIntervalSince(start), format: .fixed(precision: 1), privacy: .public) s, sent \(data.count / 1000, privacy: .public) KB, usage \(u, privacy: .public)")
+                speed.notice("\(Date().timeIntervalSince(start), format: .fixed(precision: 1), privacy: .public) s, \(body["model"] as? String ?? "?", privacy: .public), sent \(data.count / 1000, privacy: .public) KB, usage \(u, privacy: .public)")
                 return r
             } catch let e as APIError {
                 if [401, 403, 429].contains(e.status) || e.message.localizedCaseInsensitiveContains("api key") {
@@ -334,6 +346,10 @@ final class LocalBrain: Brain {
                            tools: chatTools.map { ["type": "function", "function": ["name": $0.0, "description": $0.1, "parameters": $0.2]] }).0
     }
 
+    func write(_ system: String, _ text: String) async throws -> String {
+        try await complete([["role": "system", "content": system], ["role": "user", "content": text]], tools: [], room: 8192).0.text
+    }
+
     func ask(_ text: String, _ o: Observation) async throws -> Reply {
         try await step([user(text + "\n\n[Current screen]\n", o)])
     }
@@ -362,13 +378,14 @@ final class LocalBrain: Brain {
         return reply
     }
 
-    private func complete(_ list: [[String: Any]], tools: [[String: Any]]) async throws -> (Reply, [String: Any]) {
+    private func complete(_ list: [[String: Any]], tools: [[String: Any]], room: Int = 2048) async throws -> (Reply, [String: Any]) {
         guard !model.isEmpty else { throw APIError(status: 0, message: "Choose a local model in Settings first.") }
         guard let url = URL(string: base + "/chat/completions") else { throw APIError(status: 0, message: "That server address is not valid.") }
         var req = URLRequest(url: url, timeoutInterval: 600)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        var body: [String: Any] = ["model": model, "messages": list, "tools": tools, "temperature": 0.2, "max_tokens": 2048]
+        var body: [String: Any] = ["model": model, "messages": list, "temperature": 0.2, "max_tokens": room]
+        if !tools.isEmpty { body["tools"] = tools }
         if fast { body["reasoning_effort"] = "none" } // understood by LM Studio and Ollama
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let json = try await send(req)

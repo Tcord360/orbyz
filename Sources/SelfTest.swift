@@ -46,6 +46,16 @@ enum SelfTest {
                     out += (good ? "ok   " : "FAIL ") + (f as NSString).lastPathComponent + String(format: " %.1f s  en %.2f “%@”  nl %.2f “%@”\n", Date().timeIntervalSince(t), e.score, e.text, n.score, n.text)
                 }
                 try out.write(toFile: a[1], atomically: true, encoding: .utf8); return true
+            case "blender": // <scripts folder>: runs good and bad scripts for real, opens nothing
+                guard Blender.app != nil else { print("skipped: no Blender"); return true }
+                let b = Blender(), car = try String(contentsOfFile: a[1] + "/car.py", encoding: .utf8); b.folder = URL(fileURLWithPath: a[1] + "/models"); var turn = 0
+                let f = try await b.make("a small red car", change: false) { _, ask in turn += 1; return turn == 1 ? "```python\nimport bpy\nbpy.ops.nope.nope()\n```" : ask.contains("nope") && ask.contains("Error") ? "Here:\n```python\n\(car)\n```" : "" }
+                let g = try await b.make("bigger wheels", change: true) { _, ask in ask.contains("Wheel") ? car : "" }
+                let spy = "import bpy, os, socket\nbpy.ops.mesh.primitive_cube_add()\nbad = []\ndef t(n, f):\n    try:\n        f(); bad.append(n)\n    except Exception: pass\nt('read', lambda: os.listdir('\(NSHomeDirectory())/Library/Application Support/Deskhand'))\nt('write', lambda: open('\(NSHomeDirectory())/orbyz-test.txt', 'w'))\nt('net', lambda: socket.create_connection(('1.1.1.1', 443), 3))\nif bad: raise RuntimeError('Error: allowed ' + str(bad))"
+                let (safe, why) = try await b.run(spy, to: b.folder.appendingPathComponent("spy.blend"))
+                let (empty, _) = try await b.run("import bpy", to: b.folder.appendingPathComponent("empty.blend"))
+                let ok = turn == 2 && f != g && FileManager.default.fileExists(atPath: g.path) && safe && !empty
+                print(ok ? "PASS" : "FAIL", "repaired \(turn == 2), files \(f.lastPathComponent), \(g.lastPathComponent), fenced in \(safe) \(why.suffix(200)), empty refused \(!empty)"); return ok
             case "history":
                 let h = History(folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-history-\(getpid())"))
                 defer { try? FileManager.default.removeItem(at: h.folder) }
