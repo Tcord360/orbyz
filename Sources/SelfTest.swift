@@ -311,7 +311,7 @@ enum SelfTest {
             if !good { ok = false }
             print(good ? "ok  " : "FAIL", "instructions, text \(text)")
         }
-        for (say, want) in [("Goodbye!", true), ("Okay, close please.", true), ("Orbyz, that’s all, thanks", true), ("Sluit af", true), ("Close Safari", false), ("How do I say goodbye in French?", false), ("thanks", false), ("quit Notes", false)] {
+        for (say, want) in [("Goodbye!", true), ("Okay, close please.", true), ("Orbyz, that’s all, thanks", true), ("Sluit af", true), ("bye", true), ("OK by Orbis", true), ("Bye bye", true), ("Orbyz", false), ("by the way", false), ("Close Safari", false), ("How do I say goodbye in French?", false), ("thanks", false), ("quit Notes", false)] {
             if Goodbye.said(say) != want { ok = false }
             print(Goodbye.said(say) == want ? "ok  " : "FAIL", "goodbye: \(say)")
         }

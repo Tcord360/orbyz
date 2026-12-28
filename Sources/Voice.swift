@@ -297,6 +297,7 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         round += 1; opened = Date()
         let mine = round, req = SFSpeechAudioBufferRecognitionRequest()
         req.requiresOnDeviceRecognition = true
+        req.contextualStrings = ["Orbyz", "bye Orbyz"]
         held = ""; current = ""
         job = Self.recognise(rec, req) { [weak self] text, ended, why in
             Task { @MainActor in
@@ -437,12 +438,13 @@ struct Barge {
 /// What the user says while a task is paused.
 /// The user sends the orb away. Only when that is all they say, so "close Safari" still goes to the model.
 enum Goodbye {
-    private static let words: Set<String> = ["close", "exit", "goodbye", "good bye", "bye", "bye bye", "go away", "dismiss", "close yourself", "you can go", "you can close", "that's all", "that is all",
+    private static let words: Set<String> = ["close", "exit", "goodbye", "good bye", "bye", "bye bye", "by", "by by", "bye for now", "see you", "see you later", "go away", "dismiss", "close yourself", "you can go", "you can close", "that's all", "that is all",
                                              "sluit", "sluiten", "sluit af", "doei", "tot ziens", "ga weg", "dat is alles", "dat was alles", "je mag gaan"]
     private static let polite: Set<Substring> = ["orbyz", "hey", "ok", "okay", "please", "now", "thanks", "alsjeblieft", "nu", "oké", "bedankt"]
+    /// The name is often misheard as "Orbis" or "orbits", and "bye" as "by".
     static func said(_ s: String) -> Bool {
         let w = s.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && $0 != "'" }
-        return w.count <= 6 && words.contains(w.filter { !polite.contains($0) }.joined(separator: " "))
+        return w.count <= 6 && words.contains(w.filter { !polite.contains($0) && !$0.hasPrefix("orb") }.joined(separator: " "))
     }
 }
 
