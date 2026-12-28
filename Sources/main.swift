@@ -51,6 +51,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         voice.talker = { [weak self] in self?.settings.talker }
         settings.$speechLanguage.sink { [weak self] in self?.voice.language = $0 }.store(in: &bag)
         settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
+        settings.$hideDock.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] hide in
+            guard let self else { return }
+            let open = self.window.isVisible
+            NSApp.setActivationPolicy(hide ? .accessory : .regular)
+            if open { DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self.show() } } // macOS puts the windows of an app away when it leaves the Dock
+        }.store(in: &bag)
         if settings.textFirst { ScreenText.prepare() }
         if let history {
             func tidy() { Task.detached(priority: .background) { history.tidy() } }
@@ -361,7 +367,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Menus
 
-    @objc private func show() { NSApp.activate(); window.makeKeyAndOrderFront(nil) }
+    @objc func show() {
+        // Without a Dock icon, the polite way of asking is often ignored by macOS.
+        if settings.hideDock || !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) } else { NSApp.activate() }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil); window.orderFrontRegardless()
+    }
     @objc private func openSettings() { show(); settings.showSettings = true }
     @objc private func askOrb() { DispatchQueue.main.async { self.openOrb() } }
     @objc private func checkForUpdates() {
@@ -432,7 +443,7 @@ if CommandLine.arguments.contains("--selftest"), !CommandLine.arguments.contains
         let demo = CommandLine.arguments.contains("demo")
         let delegate = AppDelegate(settings: demo ? AppSettings(loadKeys: false, defaults: UserDefaults(suiteName: "local.deskhand.app.test")!) : AppSettings(), history: demo ? nil : History())
         NSApplication.shared.delegate = delegate // weak, but run() below keeps `delegate` alive
-        NSApplication.shared.setActivationPolicy(.regular)
+        NSApplication.shared.setActivationPolicy(delegate.settings.hideDock ? .accessory : .regular)
         if CommandLine.arguments.contains("voice") { Task { @MainActor in await SelfTest.talk(delegate, CommandLine.arguments) } }
         else if demo { Task { @MainActor in await SelfTest.demo(delegate, to: CommandLine.arguments.last!) } }
         withExtendedLifetime(delegate) { NSApplication.shared.run() }

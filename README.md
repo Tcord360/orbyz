@@ -27,6 +27,7 @@ Press Control-Option-Space anywhere to open the orb; change the shortcut in Sett
 ## Staying in control
 - Each time you open the orb, a new conversation starts. Earlier ones are under History (the clock) in the chat window. They stay on your Mac as text for 30 days, 5 GB at most.
 - "Open Safari", "quit Notes" or "go to wikipedia.org" is done at once, without asking the AI.
+- Turn on "Hide from the Dock" to keep Orbyz only in the menu bar.
 - Turn on "Only close when I say so" to keep the orb open until you close it or say "goodbye".
 - Turn on "Work without asking first" to let Orbyz send, delete and change things without a warning. It still asks about purchases and passwords, and when Google requires it.
 - Turn on "Read the screen as text first" for faster steps: a screenshot is only sent when the text is not enough. Google's own computer-use safety checks need screenshots, so in this mode only the checks built into Orbyz apply.

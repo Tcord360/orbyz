@@ -169,6 +169,12 @@ struct SettingsView: View {
                     Toggle("Read answers aloud", isOn: $settings.speakReplies)
                 }
 
+                Section("App") {
+                    Toggle("Hide from the Dock", isOn: $settings.hideDock)
+                    Text("Orbyz stays in the menu bar and your shortcut keeps working. Open the chat or settings, or quit, from the menu bar icon.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+
                 Section("Updates") { updates }
             }
             .formStyle(.grouped)

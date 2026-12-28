@@ -211,6 +211,16 @@ enum SelfTest {
         }
         d.muted = true
         await wait(1.2)
+        if CommandLine.arguments.contains("dock") {
+            func note(_ s: String) { out += "\(s): in Dock=\(NSRunningApplication.current.activationPolicy == .regular) chat visible=\(d.window.isVisible) front=\(d.window.isKeyWindow) menu bar icon=\(d.statusItem.isVisible)\n" }
+            d.settings.hideDock = false; await wait(0.8); note("off")
+            d.settings.hideDock = true; await wait(1.2); note("on")
+            d.window.close(); await wait(0.4); d.openOrb(); await wait(0.8); out += "orb open=\(d.state.open) typing=\(d.panel.isKeyWindow)\n"
+            d.submit("bye"); await wait(0.6); d.show(); await wait(0.6); note("chat opened again")
+            d.window.miniaturize(nil); await wait(1.2); d.show(); await wait(1.2); note("after minimising")
+            d.settings.hideDock = false; await wait(1.2); note("off again")
+            try? out.write(toFile: dir + "/dock.txt", atomically: true, encoding: .utf8); exit(0)
+        }
         if CommandLine.arguments.contains("stay") {
             for on in [false, true] {
                 d.settings.voiceMode = false; d.settings.stayOpen = on

@@ -16,6 +16,8 @@ final class AppSettings: ObservableObject {
     @Published var voiceMode: Bool { didSet { d.set(voiceMode, forKey: "voiceMode") } }
     /// With voiceMode: the microphone stays on for as long as the orb is open.
     @Published var alwaysListen: Bool { didSet { d.set(alwaysListen, forKey: "alwaysListen") } }
+    /// Only in the menu bar, not in the Dock or the app switcher.
+    @Published var hideDock: Bool { didSet { d.set(hideDock, forKey: "hideDock") } }
     /// The orb never leaves by itself, only when the user closes it or says goodbye.
     @Published var stayOpen: Bool { didSet { d.set(stayOpen, forKey: "stayOpen") } }
     /// With voiceMode: the user can talk through an answer.
@@ -47,6 +49,7 @@ final class AppSettings: ObservableObject {
         localVoice = min(max(d.integer(forKey: "localVoice"), 0), LocalTalker.voices.count - 1)
         cloudVoice = d.string(forKey: "cloudVoice") ?? "Kore"
         textFirst = d.bool(forKey: "textFirst")
+        hideDock = d.bool(forKey: "hideDock")
         stayOpen = d.bool(forKey: "stayOpen")
         interrupt = d.bool(forKey: "interrupt")
         speechLanguage = d.string(forKey: "speechLanguage") ?? ""
