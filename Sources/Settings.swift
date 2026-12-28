@@ -61,7 +61,7 @@ final class AppSettings: ObservableObject {
     var talker: Talker? {
         switch voiceEngine {
         case .mac: return nil
-        case .local: return VoiceModel.installed ? LocalTalker(voice: localVoice, language: speechLanguage) : nil
+        case .local: return VoiceModel.installed ? LocalTalker(voice: localVoice, language: speechLanguage == "auto" ? "" : speechLanguage) : nil
         case .cloud: return CloudTalker(keys: keys, voice: cloudVoice)
         }
     }

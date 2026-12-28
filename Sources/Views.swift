@@ -150,6 +150,7 @@ struct SettingsView: View {
                     if Voice.languages.count > 1 {
                         Picker("I speak", selection: $settings.speechLanguage) {
                             Text("Same as this Mac").tag("")
+                            Text("Automatic: " + Voice.languages.prefix(2).map { Locale.current.localizedString(forLanguageCode: String($0.prefix(2))) ?? $0 }.joined(separator: " or ")).tag("auto")
                             ForEach(Voice.languages, id: \.self) { Text(Locale.current.localizedString(forIdentifier: $0) ?? $0).tag($0) }
                         }
                     }

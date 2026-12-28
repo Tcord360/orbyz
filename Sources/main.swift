@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }.store(in: &bag)
 
         voice.talker = { [weak self] in self?.settings.talker }
-        settings.$speechLanguage.sink { [weak self] in self?.voice.language = $0 }.store(in: &bag)
+        settings.$speechLanguage.sink { [weak self] in self?.voice.use($0) }.store(in: &bag)
         settings.$alwaysListen.dropFirst().receive(on: DispatchQueue.main).sink { [weak self] on in if on { self?.listenOn() } }.store(in: &bag)
         settings.$hideDock.dropFirst().removeDuplicates().receive(on: DispatchQueue.main).sink { [weak self] hide in
             guard let self else { return }

@@ -32,6 +32,16 @@ enum SelfTest {
                 let (text, enough) = ScreenText.merge(mac.describeScreen(limit: 70), w)
                 out += String(format: "as text %.2f, %d words found, %d characters, enough %@\n", Date().timeIntervalSince(t), w.count, text.count, "\(enough)")
                 try out.write(toFile: a[1], atomically: true, encoding: .utf8); return true
+            case "languages": // <result> <recordings>: which language wins
+                var out = ""
+                for f in a.dropFirst(2) {
+                    let t = Date(), r = try AVAudioFile(forReading: URL(fileURLWithPath: f)), b = AVAudioPCMBuffer(pcmFormat: r.processingFormat, frameCapacity: AVAudioFrameCount(r.length))!
+                    try r.read(into: b)
+                    let e = await Voice.read([b], in: "en-US"), n = await Voice.read([b], in: "nl-NL"), w = e.score >= n.score ? e : n
+                    let good = w.language.hasPrefix((f as NSString).lastPathComponent.prefix(2))
+                    out += (good ? "ok   " : "FAIL ") + (f as NSString).lastPathComponent + String(format: " %.1f s  en %.2f “%@”  nl %.2f “%@”\n", Date().timeIntervalSince(t), e.score, e.text, n.score, n.text)
+                }
+                try out.write(toFile: a[1], atomically: true, encoding: .utf8); return true
             case "history":
                 let h = History(folder: FileManager.default.temporaryDirectory.appendingPathComponent("orbyz-history-\(getpid())"))
                 defer { try? FileManager.default.removeItem(at: h.folder) }
@@ -276,7 +286,7 @@ enum SelfTest {
                 seen = d.agent.log.count
                 if d.voice.transcript != raw { raw = d.voice.transcript; note("  raw: \(raw)") }
                 if d.voice.listening != ear { ear.toggle(); note(ear ? "listening" : "not listening") }
-                if d.agent.phase != phase { phase = d.agent.phase; note("phase \(phase)") }
+                if d.agent.phase != phase { phase = d.agent.phase; note("phase \(phase), \(d.voice.trace.last(where: { $0.contains("“") }) ?? "nothing heard yet")") }
             }
         }
         d.settings.voiceMode = true; d.settings.alwaysListen = a[0] == "always"; d.settings.speechLanguage = a[1]
@@ -301,6 +311,7 @@ enum SelfTest {
             note("task starts"); d.agent.pretend(.acting, "Working…", controlling: true); d.controlStarted()
             await watch(14)
         }
+        if a[1] == "auto" { out += d.voice.trace.filter { $0.contains("“") }.joined(separator: "\n") + "\n" }
         if a.last == "trace" { out += d.voice.trace.joined(separator: "\n") }
         UserDefaults.standard.removePersistentDomain(forName: "local.deskhand.app.test")
         try? out.write(toFile: a[5], atomically: true, encoding: .utf8)

@@ -18,6 +18,28 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     let player = SpeechPlayer()
     /// The language the user talks in, such as "nl-NL". Empty means the Mac's own.
     var language = ""
+    /// Two languages at once. The first is the one heard last, so it is right most of the time.
+    var pair: [String] = []
+    private var spent = false // the first language gave up on this sound
+    private var sure = 0.0, voiced = 0.0, voicedAt = Date()
+
+    /// The setting: a language, "" for the Mac's own, or "auto".
+    func use(_ setting: String) {
+        pair = setting == "auto" && Self.languages.count > 1 ? Array(Self.languages.prefix(2)) : []
+        language = pair.first ?? (setting == "auto" ? "" : setting)
+    }
+
+    /// Reads the sentence in both languages and keeps the best. `tape` is its sound.
+    private func best(_ mine: String, _ tape: [AVAudioPCMBuffer]) async -> String {
+        guard pair.count == 2, !tape.isEmpty else { return mine }
+        let a = Heard(text: mine, language: pair[0], sure: sure)
+        var b = await Self.read(tape, in: pair[1])
+        if let over { b.text = over.user(b.text) }
+        trace.append(String(format: "%@ %.2f “%@” / %@ %.2f “%@”", a.language, a.score, a.text, b.language, b.score, b.text))
+        guard b.score > a.score, b.text.contains(where: \.isLetter) else { return mine }
+        if !Task.isCancelled { pair.swapAt(0, 1); language = pair[0] }
+        return b.text
+    }
     /// Tests play a recording instead of opening the microphone, and speak silently.
     var testAudio: AVAudioFile?
     var testEcho: Float = 0
@@ -170,11 +192,23 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                         // "Stop" or "wait" only silences it.
                         if self.over != nil, self.listening, Barge.onlyCommand(text) { self.over = nil; self.close(); self.transcript = ""; began = Date(); continue }
                         // The last word often arrives only once the recogniser knows that this was all.
+                        let tape = self.feed.tape
                         self.feed.finish()
                         for _ in 0..<16 where self.listening { try? await Task.sleep(nanoseconds: 50_000_000) }
                         guard !Task.isCancelled else { return }
                         let all = self.said.trimmingCharacters(in: .whitespacesAndNewlines)
-                        self.stop(); done(all.isEmpty ? text : all); return
+                        let words = await self.best(all.isEmpty ? text : all, tape)
+                        guard !Task.isCancelled else { return }
+                        self.stop(); done(words); return
+                    }
+                    // Someone spoke, but it means nothing in this language: try the other one.
+                    if text.isEmpty, self.pair.count == 2, self.job != nil || self.spent, self.voiced > 0.25, hush > 1.2 {
+                        self.voiced = 0
+                        let tape = self.feed.tape
+                        self.close(); self.sure = 0
+                        let words = await self.best("", tape)
+                        guard !Task.isCancelled else { return }
+                        if !words.isEmpty { self.stop(); done(words); return }
                     }
                     if text.isEmpty, !forever, Date().timeIntervalSince(began) > giveUp { self.stop(); done(""); return }
                     if !self.listening { let why = self.problem; self.stop(); self.error = "Listening stopped. \(why ?? "")"; return }
@@ -199,7 +233,17 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     guard !Task.isCancelled else { return }
                     let quiet = Date().timeIntervalSince(self.changed)
-                    if self.listening, !self.transcript.isEmpty, quiet > 0.5, handle(self.transcript) { return }
+                    if self.listening, !self.transcript.isEmpty, quiet > 0.5, handle(self.transcript) { if self.testAudio != nil { self.trace.append("“\(self.transcript)” was a command") }; return }
+                    if self.listening, self.pair.count == 2, self.job != nil || self.spent, self.voiced > 0.15, quiet > 0.7, Date().timeIntervalSince(self.sound) > 0.7 {
+                        self.voiced = 0
+                        let tape = self.feed.tape
+                        self.close(); self.transcript = ""
+                        let other = await Self.read(tape, in: self.pair[1])
+                        if self.testAudio != nil { self.trace.append("“\(other.text)” command? \(other.sure)") }
+                        guard !Task.isCancelled else { return }
+                        if other.sure > 0.1, handle(other.text) { return }
+                        continue
+                    }
                     // Start a fresh sentence after a pause, or when the recogniser gave up.
                     if !self.listening || (!self.transcript.isEmpty && quiet > 2) {
                         self.end()
@@ -270,11 +314,12 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     /// Only turns sound into text while there is sound. In a quiet room the recogniser is off.
     private func heard(_ v: Double) {
         level = max(min(1, v), level * 0.8)
-        if v > 0.1 { sound = Date() }
+        if v > 0.1 { voiced = Date().timeIntervalSince(sound) > 1.5 ? 0 : voiced + min(0.2, Date().timeIntervalSince(voicedAt)); sound = Date() }
+        voicedAt = Date()
         if holding, !player.paused { compare(v); return }
-        if v > max(0.02, floor * 2.5) { awake = Date(); if job == nil { open() } }
+        if v > max(0.02, floor * 2.5) { awake = Date(); if job == nil, !spent { open() } }
         floor = v < floor ? floor * 0.7 + v * 0.3 : min(floor * 1.01 + 0.00001, 0.2)
-        if job != nil, !holding, transcript.isEmpty, Date().timeIntervalSince(awake) > 4 { close() }
+        if job != nil || spent, !holding, transcript.isEmpty, Date().timeIntervalSince(awake) > 4 { close() }
     }
 
     /// Is the microphone hearing clearly more than Orbyz's own voice? Learns first how much of that voice comes back.
@@ -295,11 +340,9 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func open() {
         guard let rec = recogniser else { return }
         round += 1; opened = Date()
-        let mine = round, req = SFSpeechAudioBufferRecognitionRequest()
-        req.requiresOnDeviceRecognition = true
-        req.contextualStrings = ["Orbyz", "bye Orbyz"]
-        held = ""; current = ""
-        job = Self.recognise(rec, req) { [weak self] text, ended, why in
+        let mine = round, req = Self.request()
+        held = ""; current = ""; sure = 0
+        job = Self.recognise(rec, req) { [weak self] text, sure, ended, why in
             Task { @MainActor in
                 guard let self, self.listening, mine == self.round else { return }
                 if let text, !text.isEmpty, text != self.current {
@@ -308,18 +351,23 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                     self.current = text
                     self.transcript = self.held + text; self.changed = Date()
                 }
+                if sure > 0 { self.sure = sure }
                 guard ended else { return }
                 self.problem = why
                 self.quickFailures = Date().timeIntervalSince(self.opened) < 1 ? self.quickFailures + 1 : 0
                 // A noise that was no speech: wait for the next sound.
-                if self.transcript.isEmpty, self.quickFailures < 5 { self.close() } else { self.end() }
+                if self.transcript.isEmpty, self.pair.count == 2 {
+                    // Nothing in this language, but perhaps in the other: keep the sound until the sentence is over.
+                    if self.testAudio != nil { self.trace.append("“” gave up: \(why ?? "-")") }
+                    self.spent = true; self.job = nil
+                } else if self.transcript.isEmpty, self.quickFailures < 5 { self.close() } else { self.end() }
             }
         }
         feed.open(req)
     }
     private func close() {
         round += 1
-        feed.close(); job?.cancel(); job = nil
+        feed.close(); job?.cancel(); job = nil; spent = false
         held = ""; current = ""
     }
 
@@ -359,8 +407,13 @@ final class Voice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         return Double((sum / Float(b.frameLength)).squareRoot()) * 9
     }
     private nonisolated static func recognise(_ rec: SFSpeechRecognizer, _ req: SFSpeechAudioBufferRecognitionRequest,
-                                              _ cb: @escaping @Sendable (String?, Bool, String?) -> Void) -> SFSpeechRecognitionTask {
-        rec.recognitionTask(with: req) { r, e in cb(r?.bestTranscription.formattedString, e != nil || r?.isFinal == true, e?.localizedDescription) }
+                                              _ cb: @escaping @Sendable (String?, Double, Bool, String?) -> Void) -> SFSpeechRecognitionTask {
+        rec.recognitionTask(with: req) { r, e in
+            // Only the final result says how sure it is. Long words say more than short ones.
+            let parts = r?.bestTranscription.segments ?? [], size = parts.reduce(0.0) { $0 + Double($1.substring.count) }
+            let sure = size > 0 ? parts.reduce(0.0) { $0 + Double($1.confidence) * Double($1.substring.count) } / size : 0
+            cb(r?.bestTranscription.formattedString, sure, e != nil || r?.isFinal == true, e?.localizedDescription)
+        }
     }
 
     /// Ends the microphone session but leaves `watch` running.
@@ -384,18 +437,21 @@ private final class Feed: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recent: [AVAudioPCMBuffer] = [], length = 0.0
+    private var whole: [AVAudioPCMBuffer] = []
+    /// The sound of the sentence so far. Stays in memory and is gone once the sentence is done.
+    var tape: [AVAudioPCMBuffer] { lock.withLock { whole } }
     func take(_ b: AVAudioPCMBuffer) {
         lock.withLock {
-            if let request { request.append(b); return }
+            if let request { request.append(b); if whole.count < 3000 { whole.append(b) }; return }
             recent.append(b); length += Double(b.frameLength) / b.format.sampleRate
             shorten(1)
         }
     }
     private func shorten(_ s: Double) { while length > s, let f = recent.first { recent.removeFirst(); length -= Double(f.frameLength) / f.format.sampleRate } }
     func trim(_ s: Double) { lock.withLock { shorten(s) } }
-    func open(_ r: SFSpeechAudioBufferRecognitionRequest) { lock.withLock { recent.forEach(r.append); recent = []; length = 0; request = r } }
+    func open(_ r: SFSpeechAudioBufferRecognitionRequest) { lock.withLock { recent.forEach(r.append); whole = recent; recent = []; length = 0; request = r } }
     func finish() { lock.withLock { request?.endAudio() } }
-    func close() { lock.withLock { request?.endAudio(); request = nil; recent = []; length = 0 } }
+    func close() { lock.withLock { request?.endAudio(); request = nil; recent = []; whole = []; length = 0 } }
 }
 
 /// Tells the user's words from Orbyz's own voice, which the microphone hears too.
@@ -470,5 +526,56 @@ enum PauseCommand {
         if has("resume|continue|go on|go ahead|keep going|carry on|proceed|unpause|you can go|ga door|ga verder|verder|doorgaan|hervat|"
                + "weiter|mach weiter|fortsetzen|continuer|reprends|continúa|continua|sigue", s) { return .resume }
         return nil
+    }
+}
+
+// MARK: Two languages
+
+/// What one language made of a sentence, and how sure it was.
+struct Heard: Sendable {
+    var text = "", language = "", sure = 0.0
+    /// Words that also look like that language count for a little more.
+    var score: Double {
+        guard !text.isEmpty else { return -1 }
+        let g = NLLanguageRecognizer(); g.processString(text)
+        let fits = g.languageHypotheses(withMaximum: 5).first { language.hasPrefix($0.key.rawValue) }?.value ?? 0
+        return sure + 0.2 * fits
+    }
+}
+
+extension Voice {
+    /// Reads a finished sentence again in another language. macOS can only do one language at a time, but this takes a moment only.
+    nonisolated static func read(_ sound: [AVAudioPCMBuffer], in language: String) async -> Heard {
+        final class Box: @unchecked Sendable {
+            let lock = NSLock(); var held = "", now = "", sure = 0.0, waiting: CheckedContinuation<Heard, Never>?, job: SFSpeechRecognitionTask?
+        }
+        guard !sound.isEmpty, let rec = SFSpeechRecognizer(locale: Locale(identifier: language)), rec.isAvailable, rec.supportsOnDeviceRecognition else { return Heard(language: language) }
+        let box = Box(), req = request()
+        let finish: @Sendable () -> Void = {
+            let c = box.lock.withLock { let c = box.waiting; box.waiting = nil; return c }
+            c?.resume(returning: Heard(text: box.held + box.now, language: language, sure: box.sure))
+        }
+        let result = await withCheckedContinuation { (c: CheckedContinuation<Heard, Never>) in
+            box.waiting = c
+            box.job = recognise(rec, req) { text, sure, ended, _ in
+                box.lock.withLock {
+                    if let text, !text.isEmpty {
+                        if startedOver(box.now, text) { box.held += box.now + " " }
+                        box.now = text; if sure > 0 { box.sure = sure }
+                    }
+                }
+                if ended { finish() }
+            }
+            sound.forEach(req.append); req.endAudio()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) { finish() } // never keeps the user waiting
+        }
+        box.job?.cancel()
+        return result
+    }
+    nonisolated static func request() -> SFSpeechAudioBufferRecognitionRequest {
+        let r = SFSpeechAudioBufferRecognitionRequest()
+        r.requiresOnDeviceRecognition = true
+        r.contextualStrings = ["Orbyz", "bye Orbyz", "doei", "doei Orbyz", "tot ziens", "sluit af"]
+        return r
     }
 }
