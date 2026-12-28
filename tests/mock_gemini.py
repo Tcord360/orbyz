@@ -4,13 +4,15 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 sent, turn, tried = [], 0, []
 
 def check_text(b):
-    assert all(t["type"] == "function" for t in b["tools"]) and {"click", "type", "take_screenshot", "ask_user"} <= {t["name"] for t in b["tools"]}
+    assert [t["name"] for t in b["tools"]] == ["act"]
+    fixed = len(b["system_instruction"]) + len(json.dumps(b["tools"])); assert fixed < 3200, fixed
     h = b["input"]
     assert [s for s in h if s["type"] in ("thought", "function_call", "model_output")] == sent
     assert [s["id"] for s in h if s["type"] == "function_call"] == [s["call_id"] for s in h if s["type"] == "function_result"]
     last = [c["type"] for c in (h[-1].get("result") or h[-1]["content"])]
     assert last == (["text", "image"] if turn == 2 else ["text"]), last  # turn 2 answers take_screenshot
-    assert 1 <= json.dumps(h).count("Frontmost app") <= 8
+    assert json.dumps(h).count("Frontmost app") == 1, "only the newest screen"
+    assert json.dumps(h).count('"image/png"') == (1 if turn == 2 else 0), "old pictures must go"
     return json.dumps(h).count('"image/png"')
 
 def check(b, headers):
@@ -68,8 +70,8 @@ class H(BaseHTTPRequestHandler):
             a = {"x": 700, "y": 750, "intent": "Press Continue"}
             if turn == 1: a["safety_decision"] = {"decision": "require_confirmation", "explanation": "test"}
             steps = [{"type": "thought", "signature": f"sig{turn}"}, {"type": "function_call", "id": f"c{turn}", "name": "click", "arguments": a}]
-            if text and turn == 2: steps[-1].update(name="take_screenshot", arguments={})
-            if turn == 3: steps.append({"type": "function_call", "id": "c3b", "name": "wait", "arguments": {"seconds": 1}})
+            if text: steps[-1].update(name="act", arguments={"actions": ["look"] if turn == 2 else ["click 700,750", "wait 0"]})
+            if turn == 3: steps.append({"type": "function_call", "id": "c3b", "name": "act" if text else "wait", "arguments": {"actions": ["wait 1"]} if text else {"seconds": 1}})
         sent.extend(steps)
         print(f"turn {turn}: format ok, {n} images, first key tried {tried[0]}", flush=True)
         self.out(200, {"id": "x", "status": "completed", "steps": steps})

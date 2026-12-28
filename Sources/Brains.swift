@@ -45,7 +45,8 @@ You operate the user's Mac for them, the way a person would: you look at the scr
 
 private let seeing = "- After each action you get a new screenshot and a list of controls with coordinates."
 private let textRules = rules.replacingOccurrences(of: "across the screenshot", with: "across the screen").replacingOccurrences(of: seeing, with: """
-- After each action you get the screen as text: controls, then other text, all with the coordinates of their middle. This is normally enough. \
+- After each action you get the screen as text: buttons and other controls, then other text. Every line starts with the x,y of its middle. This is normally enough. \
+You only see the newest screen, so when you read something you need later, note it in a few words of text next to your action. \
 Call take_screenshot only when you need to see something that text cannot tell you, such as an icon, picture, colour or layout, or when a step did not work.
 """)
 private let careful = "- Before anything hard to undo (sending, posting, buying, deleting, accepting terms, changing settings), prepare everything, then call ask_user and wait for a clear yes, unless the user's request already stated exactly that action."
@@ -134,15 +135,19 @@ final class GeminiBrain: Brain {
     let maxImageWidth = 1440, elementLimit = 70, wantsPNG = true // Gemini rejects anything but PNG
     static let models = ["gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen",
                          "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview"]
+    static let cheap = "gemini-3.5-flash-lite" // a fifth of the price of gemini-helium for what goes in, a third for what comes out
     static let quick = ["gemini-helium", "gemini-3.5-flash-lite"] // these can think "minimal"
     private let model: String, thinking: String, base: String
+    /// Which model works on the Mac. Questions always go to `model`.
+    private let worker: String
     private let keys: [String]
     private var keyIndex = 0
     private var history: [[String: Any]] = []
 
     let textFirst: Bool, free: Bool
 
-    init(keys: [String], model: String, thinking: String, base: String = "https://generativelanguage.googleapis.com", textFirst: Bool = false, free: Bool = false) {
+    init(keys: [String], model: String, thinking: String, base: String = "https://generativelanguage.googleapis.com", textFirst: Bool = false, free: Bool = false, worker: String = "") {
+        self.worker = worker.isEmpty ? model : worker
         (self.textFirst, self.free) = (textFirst, free)
         (self.keys, self.model, self.thinking, self.base) = (keys, model, thinking, base)
     }
@@ -171,16 +176,30 @@ final class GeminiBrain: Brain {
     }
 
     func report(_ results: [ToolResult], _ o: Observation) async throws -> Reply {
-        try await step(results.enumerated().map { i, r in
+        if textFirst { return try await step(try textResults(results, o)) }
+        return try await step(results.enumerated().map { i, r in
             var payload: [String: Any] = ["result": r.note]
             if r.acknowledged { payload["safety_acknowledgement"] = true }
             let last = i == results.count - 1
             if last { payload["screen"] = o.elements }
             let text = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
             var content: [[String: Any]] = [["type": "text", "text": text]]
-            content += last ? image(o) : textFirst ? [] : [GeminiBrain.blank] // Google's computer tool wants an image in every result
+            content += last ? image(o) : [GeminiBrain.blank] // Google's computer tool wants an image in every result
             return ["type": "function_result", "name": r.call.name, "call_id": r.call.id, "result": content]
         })
+    }
+
+    /// One answer per call of act, however many actions were in it.
+    private func textResults(_ results: [ToolResult], _ o: Observation) throws -> [[String: Any]] {
+        var ids: [String] = []
+        for r in results where !ids.contains(r.call.id) { ids.append(r.call.id) }
+        return try ids.map { id in
+            let mine = results.filter { $0.call.id == id }, fine = mine.allSatisfy { $0.note == "done" }
+            var p: [String: Any] = ["result": fine ? "done" : mine.enumerated().map { "\($0 + 1): \($1.note)" }.joined(separator: "\n")]
+            if id == ids.last { p["screen"] = o.elements }
+            let text = String(decoding: try JSONSerialization.data(withJSONObject: p, options: .withoutEscapingSlashes), as: UTF8.self)
+            return ["type": "function_result", "name": "act", "call_id": id, "result": [["type": "text", "text": text]] + (id == ids.last ? image(o) : [])]
+        }
     }
 
     private func image(_ o: Observation) -> [[String: Any]] {
@@ -199,11 +218,12 @@ final class GeminiBrain: Brain {
         dropOldScreens(&attempt)
         var computer: [String: Any] = ["type": "computer_use", "environment": "desktop"]
         // Documented for 3.5 Flash-Lite and later.
-        if model != "gemini-3-flash-preview" { computer["enable_prompt_injection_detection"] = true }
+        if worker != "gemini-3-flash-preview" { computer["enable_prompt_injection_detection"] = true }
         var body: [String: Any] = [
-            "model": model, "store": false, "system_instruction": taskRules(text: textFirst, free: free), "input": attempt,
-            "tools": (textFirst ? [] : [computer]) + (textFirst ? actions + [look] + sharedTools : sharedTools).map { ["type": "function", "name": $0.0, "description": $0.1, "parameters": $0.2] }]
-        if thinking != "default" { body["generation_config"] = ["thinking_level": thinking] }
+            "model": worker, "store": false, "system_instruction": textFirst ? Act.rules(free: free) : taskRules(text: false, free: free), "input": attempt,
+            "tools": textFirst ? [Act.tool] : [computer] + sharedTools.map { ["type": "function", "name": $0.0, "description": $0.1, "parameters": $0.2] }]
+        let level = thinking == "minimal" && !Self.quick.contains(worker) ? "low" : thinking
+        if level != "default" { body["generation_config"] = ["thinking_level": level] }
         let (reply, steps) = try parse(try await post(body))
         history = attempt + steps // model steps must go back exactly as received
         return reply
@@ -214,6 +234,11 @@ final class GeminiBrain: Brain {
         var reply = Reply()
         for s in steps {
             if s["type"] as? String == "function_call" {
+                if s["name"] as? String == "act", let id = s["id"] as? String {
+                    let a = (s["arguments"] as? [String: Any])?["actions"], lines = a as? [String] ?? (a as? String).map { [$0] } ?? []
+                    reply.calls += (lines.isEmpty ? [""] : lines).map { Act.parse($0, id: id) }
+                    continue
+                }
                 reply.calls.append(ToolCall(id: s["id"] as? String ?? "", name: s["name"] as? String ?? "", args: s["arguments"] as? [String: Any] ?? [:]))
             } else if s["type"] as? String == "model_output" {
                 reply.text += (s["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined()
@@ -272,8 +297,9 @@ final class GeminiBrain: Brain {
             c = c.compactMap { $0["type"] as? String == "image" ? (textFirst ? nil : GeminiBrain.blank) : $0 }
             found.append((i, field, c))
         }
-        guard found.count > 8 else { return }
-        for (i, field, c) in found.dropLast(2) { h[i][field] = c }
+        // Text screens: only the newest. Resending the rest costs more than Google's discount for repeated text gives back.
+        guard textFirst || found.count > 8 else { return }
+        for (i, field, c) in found.dropLast(textFirst ? 1 : 2) { h[i][field] = c }
     }
 }
 

@@ -221,6 +221,9 @@ struct SettingsView: View {
         Section("Gemini model") {
             Picker("Model", selection: $settings.geminiModel) { ForEach(GeminiBrain.models, id: \.self) { Text($0) } }
                 .onChange(of: settings.geminiModel) { if settings.thinking == "minimal", !GeminiBrain.quick.contains(settings.geminiModel) { settings.thinking = "low" } }
+            Picker("For tasks on your Mac", selection: $settings.macModel) {
+                Text("Same model").tag(""); Text("\(GeminiBrain.cheap) (cheapest)").tag(GeminiBrain.cheap)
+            }
             Picker("Thinking", selection: $settings.thinking) {
                 if GeminiBrain.quick.contains(settings.geminiModel) { Text("Minimal (fastest, aims less well)").tag("minimal") }
                 Text("Low (faster)").tag("low"); Text("Medium").tag("medium"); Text("High (more careful)").tag("high"); Text("Model default").tag("default")

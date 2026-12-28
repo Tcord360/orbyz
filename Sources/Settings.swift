@@ -5,6 +5,8 @@ final class AppSettings: ObservableObject {
     private let d: UserDefaults
     @Published var provider: String { didSet { d.set(provider, forKey: "provider") } }
     @Published var geminiModel: String { didSet { d.set(geminiModel, forKey: "geminiModel") } }
+    /// The model that works on the Mac, or "" for the same one.
+    @Published var macModel: String { didSet { d.set(macModel, forKey: "macModel") } }
     @Published var thinking: String { didSet { d.set(thinking, forKey: "thinking") } }
     @Published var localBase: String { didSet { d.set(localBase, forKey: "localBase") } }
     @Published var localModel: String { didSet { d.set(localModel, forKey: "localModel") } }
@@ -37,6 +39,7 @@ final class AppSettings: ObservableObject {
         d = defaults
         provider = d.string(forKey: "provider") ?? "gemini"
         geminiModel = d.string(forKey: "geminiModel") ?? "gemini-helium"
+        macModel = d.string(forKey: "macModel") ?? ""
         thinking = d.string(forKey: "thinking") ?? "low"
         localBase = d.string(forKey: "localBase") ?? "http://127.0.0.1:1234/v1"
         localModel = d.string(forKey: "localModel") ?? ""
@@ -84,7 +87,7 @@ final class AppSettings: ObservableObject {
     var localIsThisMac: Bool { ["127.0.0.1", "localhost", "::1", "[::1]"].contains(URL(string: LocalBrain.clean(localBase))?.host ?? "") }
 
     func makeBrain() -> Brain {
-        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking, textFirst: textFirst, free: noWarnings) : LocalBrain(base: localBase, model: localModel, fast: localFast, textFirst: textFirst, free: noWarnings)
+        provider == "gemini" ? GeminiBrain(keys: keys, model: geminiModel, thinking: thinking, textFirst: textFirst, free: noWarnings, worker: macModel) : LocalBrain(base: localBase, model: localModel, fast: localFast, textFirst: textFirst, free: noWarnings)
     }
 }
 

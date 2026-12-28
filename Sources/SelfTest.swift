@@ -29,7 +29,11 @@ enum SelfTest {
                     out += String(format: "wait %.2f, look %.2f, %d KB\n", w, Date().timeIntervalSince(t) - w, i.count / 1000)
                 }
                 let t = Date(), f = try await mac.aim(), big = try await mac.capture(f, width: min(mac.bounds.width * 2, 2560)), w = ScreenText.read(big)
-                let (text, enough) = ScreenText.merge(mac.describeScreen(limit: 70), w)
+                let list = mac.describeScreen(limit: 70), (text, enough) = ScreenText.merge(list, w)
+                // As it was before: a rough count, with one token per digit or sign and one per five letters of a word.
+                func size(_ s: String) -> Int { s.split(separator: " ").reduce(0) { n, w in let l = w.filter(\.isLetter).count; return n + (l + 4) / 5 + w.count - l } }
+                let known = list.lowercased(), rest = w.filter { $0.text.count > 1 && !known.contains("\"" + $0.text.lowercased() + "\"") }.prefix(90)
+                out += "size \(size(list + rest.map { "\n\($0.x),\($0.y) \($0.text)" }.joined())) -> \(size(text))\n"
                 out += String(format: "as text %.2f, %d words found, %d characters, enough %@\n", Date().timeIntervalSince(t), w.count, text.count, "\(enough)")
                 try out.write(toFile: a[1], atomically: true, encoding: .utf8); return true
             case "languages": // <result> <recordings>: which language wins
@@ -345,6 +349,22 @@ enum SelfTest {
             if Goodbye.said(say) != want { ok = false }
             print(Goodbye.said(say) == want ? "ok  " : "FAIL", "goodbye: \(say)")
         }
+        for (say, want) in [("click 500,90", "click x=500.0 y=90.0"), ("double 1, 2", "double_click x=1.0 y=2.0"), ("type Hello, 3 4", "type text=Hello, 3 4"), ("key cmd+shift+t", "press_key key=cmd+shift+t"),
+                            ("scroll down 500,500", "scroll direction=down x=500.0 y=500.0"), ("drag 1,2 3,4", "drag_and_drop end_x=3.0 end_y=4.0 start_x=1.0 start_y=2.0"), ("open Notes", "open_app app_name=Notes"),
+                            ("look", "take_screenshot"), ("ask Which Sam?", "ask_user question=Which Sam?"), ("click there", "not_understood line=click there"), ("rm -rf", "not_understood line=rm -rf")] {
+            let c = Act.parse(say, id: "a"), got = ([c.name] + c.args.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }).joined(separator: " ")
+            if got != want { ok = false }
+            print(got == want ? "ok  " : "FAIL", "act: \(say)", got == want ? "" : got)
+        }
+        for free in [false, true] where Act.rules(free: free).contains("wait for a clear yes") == free { ok = false; print("FAIL act rules \(free)") }
+        let typing = Act.parse("type hi\n", id: "a")
+        if Safety.check(typing.name, typing.args, target: nil, focus: info("AXTextField", "", "com.apple.MobileSMS")) == .allow { ok = false; print("FAIL act keeps the safety checks") }
+        let line = "This is a long line of running text in an article"
+        let merged = ScreenText.merge("Frontmost app: X\nButton \"Save\" x=10 y=20\nLink \"Home\" x=1 y=2", [.init(text: line, x: 300, y: 100, left: 100), .init(text: "that goes on here", x: 200, y: 120, left: 100),
+            .init(text: "Inbox", x: 50, y: 200, left: 40), .init(text: "Sent", x: 48, y: 220, left: 40), .init(text: "Save", x: 10, y: 20, left: 5)]).text
+        let tidy = merged == "Frontmost app: X\n10,20 Save\n1,2 Link Home\nText:\n300,100 \(line) that goes on here\n50,200 Inbox\n48,220 Sent"
+        if !tidy { ok = false }
+        print(tidy ? "ok  " : "FAIL", "short screen text", tidy ? "" : merged)
         let apps = ["safari": "Safari", "calculator": "Calculator", "notes": "Notes", "settings": "System Settings"]
         for (say, want) in [("Open Safari.", "open_app Safari"), ("Can you open the Calculator app please?", "open_app Calculator"), ("quit Notes", "quit_app Notes"),
                             ("Open Settings", "open_app System Settings"), ("Open YouTube", "open_url https://youtube.com"), ("go to wikipedia.org", "open_url https://wikipedia.org"),

@@ -179,6 +179,9 @@ final class Agent: ObservableObject {
             try Task.checkCancellation()
             return ToolResult(call: call, note: "Not done: the user took over the mouse for a moment. The screen may have changed, so look again.")
         }
+        if call.name == "not_understood" {
+            return ToolResult(call: call, note: "Failed: “\(call.args["line"] as? String ?? "")” is not one of the forms.")
+        }
         if call.name == "ask_user" {
             let answer = await ask(call.args["question"] as? String ?? "How should I continue?")
             try Task.checkCancellation()
